@@ -1281,9 +1281,17 @@ hi_eval_mul:
     test rcx, rcx
     jz .hem_div_zero
     mov rax, rsi
+    # INT64_MIN / -1 is the only nonzero signed IDIV overflow.
+    cmp rcx, -1
+    jne .hem_slash_safe
+    neg rax
+    mov rdx, rax
+    jmp .hem_slash_done
+.hem_slash_safe:
     cqo
     idiv rcx
     mov rdx, rax
+.hem_slash_done:
     mov rax, TAG_INT
     xor r8, r8
     jmp .hem_loop
@@ -1299,6 +1307,9 @@ hi_eval_mul:
     test rcx, rcx
     jz .hem_div_zero
     mov rax, rsi
+    # Remainder by -1 is always zero, including INT64_MIN.
+    cmp rcx, -1
+    je .hem_div_zero
     cqo
     idiv rcx
     mov rax, TAG_INT
