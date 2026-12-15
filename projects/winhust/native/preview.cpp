@@ -1041,13 +1041,29 @@ static void renameSelected();
 static void copySelectedFiles(bool cut);
 static void pasteFiles();
 static bool handleShortcut(WPARAM key) {
-    if(key=='T' && (GetKeyState(VK_CONTROL)&0x8000)) { createTab(); return true; }
-    if(key=='W' && (GetKeyState(VK_CONTROL)&0x8000)) { closeTab(); return true; }
+    const bool control=(GetKeyState(VK_CONTROL)&0x8000)!=0;
+    const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
+    const bool alt=(GetKeyState(VK_MENU)&0x8000)!=0;
+    if(key=='T' && control) { createTab(); return true; }
+    if(key=='W' && control) { closeTab(); return true; }
+    if(key=='A' && control) { ListView_SetItemState(g_list,-1,LVIS_SELECTED,LVIS_SELECTED); return true; }
+    if(key=='C' && control) { copySelectedFiles(false); return true; }
+    if(key=='X' && control) { copySelectedFiles(true); return true; }
+    if(key=='V' && control) { pasteFiles(); return true; }
+    if(key=='L' && control) { SetFocus(g_address); SendMessageW(g_address,EM_SETSEL,0,-1); return true; }
+    if(key=='F' && control) { SetFocus(g_search); SendMessageW(g_search,EM_SETSEL,0,-1); return true; }
+    if(key=='1' && control) { g_mode=0; if(g_thumbnailView) setThumbnailView(false); refresh(g_current); return true; }
+    if(key=='2' && control) { g_mode=1; refresh(g_current); return true; }
+    if(key=='3' && control) { g_mode=2; if(g_thumbnailView) setThumbnailView(false); refresh(g_current); return true; }
+    if(key=='N' && control && shift) { createNewFolder(); return true; }
     if(key==VK_F2) { renameSelected(); return true; }
-    if(key=='N' && (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_SHIFT)&0x8000)) { createNewFolder(); return true; }
-    if(key=='C' && (GetKeyState(VK_CONTROL)&0x8000)) { copySelectedFiles(false); return true; }
-    if(key=='X' && (GetKeyState(VK_CONTROL)&0x8000)) { copySelectedFiles(true); return true; }
-    if(key=='V' && (GetKeyState(VK_CONTROL)&0x8000)) { pasteFiles(); return true; }
+    if(key==VK_F5) { refresh(g_current); return true; }
+    if(key==VK_F6) { toggleSlideshow(); return true; }
+    if(key==VK_BACK) { auto parent=g_current.parent_path(); if(!parent.empty()) navigateTo(parent); return true; }
+    if(key==VK_LEFT && alt) { navigateBack(); return true; }
+    if(key==VK_RIGHT && alt) { navigateForward(); return true; }
+    if(key==VK_DELETE) { recycleSelected(); return true; }
+    if(key==VK_RETURN) { openSelected(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
@@ -1055,16 +1071,6 @@ static bool handleShortcut(WPARAM key) {
     if(key=='-' || key==VK_SUBTRACT) { zoomBy(0.8); return true; }
     if(key=='0') { fitImage(); return true; }
     if(key=='1') { actualImageSize(); return true; }
-    if(key==VK_F5) { toggleSlideshow(); return true; }
-    if(key==VK_BACK) { navigateBack(); return true; }
-    if(key==VK_DELETE) { recycleSelected(); return true; }
-    if(key==VK_RETURN) { openSelected(); return true; }
-    if(key=='L' && (GetKeyState(VK_CONTROL)&0x8000)) {
-        SetFocus(g_address); SendMessageW(g_address,EM_SETSEL,0,-1); return true;
-    }
-    if(key=='F' && (GetKeyState(VK_CONTROL)&0x8000)) {
-        SetFocus(g_search); SendMessageW(g_search,EM_SETSEL,0,-1); return true;
-    }
     return false;
 }
 static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
@@ -1465,7 +1471,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_STRING,CMD_FIT,L"Fit to window\t0");
         AppendMenuW(view,MF_STRING,CMD_ACTUAL,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,CMD_ROTATE,L"Rotate clockwise\tR");
-        AppendMenuW(view,MF_STRING,CMD_SLIDESHOW,L"Start / Stop slideshow\tF5");
+        AppendMenuW(view,MF_STRING,CMD_SLIDESHOW,L"Start / Stop slideshow\tF6");
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);
         AppendMenuW(view,MF_STRING,CMD_VIEW_DETAILS,L"Details view");
         AppendMenuW(view,MF_STRING,CMD_VIEW_THUMBNAILS,L"Photo thumbnails");

@@ -14,6 +14,7 @@ Updated: 2026-12-16
 The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, and Back/Forward history state.
 - New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
+- Standard shortcuts: Ctrl+A select all, Ctrl+C/X/V file copy/cut/paste, Ctrl+L address bar, Ctrl+F search, Ctrl+1/2/3 file filters, F2 rename, F5 refresh, F6 slideshow, Delete recycle, Enter open, Backspace Up, and Alt+Left/Right history.
 - Browse folders and drives, with Back/Forward/Up navigation and clickable path breadcrumbs.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
@@ -24,7 +25,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - New folder and rename commands, with a modal input prompt and validation for invalid Windows names and reserved device names.
 - Copy and Move to folder-picker workflows using Windows Shell progress UI, collision-safe destination renaming, and rejection of recursive self-copy/move targets.
 - Native file Cut/Copy/Paste using CF_HDROP and Preferred DropEffect clipboard formats, supporting multi-selection.
-- Dark file-list styling and keyboard shortcuts for navigation, open, recycle, rename, new folder, file cut/copy/paste, photo zoom/rotate/slideshow, and video playback.
+- Dark file-list styling and keyboard shortcuts for photo zoom/rotate/slideshow and video playback.
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
 - Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise rotation, slideshow, and EXIF camera/date metadata in the status bar.
 - Media Foundation MFPlay video playback in the preview pane with seek, volume, Play/Pause, Stop, and arrow-key controls, subject to installed codecs.
