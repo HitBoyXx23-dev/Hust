@@ -941,7 +941,7 @@ static int runWicAsyncSelfTest(const fs::path& path) {
     return (int)msg.wParam;
 }
 static int runListViewSelfTest() {
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES|ICC_TREEVIEW_CLASSES};
     if(!InitCommonControlsEx(&controls)) return 1;
     HWND parent=CreateWindowExW(0,L"STATIC",L"WinHust list test",WS_POPUP,0,0,64,64,nullptr,nullptr,g_instance,nullptr);
     if(!parent) return 2;
@@ -1795,15 +1795,19 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_address,10,114,max(100,width-210),28,TRUE);
     MoveWindow(GetDlgItem(w,ID_GO),width-190,114,180,28,TRUE);
     MoveWindow(g_search,width-300,10,290,28,TRUE);
-    int bodyTop=152, bodyHeight=max(80,height-190), listWidth=max(220,width*42/100);
-    MoveWindow(g_list,10,bodyTop,listWidth,bodyHeight,TRUE);
+    const int bodyTop=152, bodyHeight=max(80,height-190);
+    const int sidebarWidth=180;
+    const int listX=10+sidebarWidth+10;
+    const int listWidth=max(220,(width-listX-20)*42/100);
+    MoveWindow(g_sidebar,10,bodyTop,sidebarWidth,bodyHeight,TRUE);
+    MoveWindow(g_list,listX,bodyTop,listWidth,bodyHeight,TRUE);
     if(!g_thumbnailView) {
         ListView_SetColumnWidth(g_list,0,max(120,listWidth*42/100));
         ListView_SetColumnWidth(g_list,1,max(70,listWidth*20/100));
         ListView_SetColumnWidth(g_list,2,max(70,listWidth*15/100));
         ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
     }
-    const int rightX=listWidth+20,rightWidth=max(100,width-listWidth-30);
+    const int rightX=listX+listWidth+10,rightWidth=max(100,width-rightX-10);
     const int previewHeight=max(40,bodyHeight-36);
     const int controlsY=bodyTop+previewHeight+4;
     MoveWindow(g_preview,rightX,bodyTop,rightWidth,previewHeight,TRUE);
@@ -1926,7 +1930,11 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,114,700,28,w,controlId(ID_ADDRESS),g_instance,nullptr);
         CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,114,180,28,w,controlId(ID_GO),g_instance,nullptr);
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
-        g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,10,152,380,450,w,controlId(ID_LIST),g_instance,nullptr);
+        g_sidebar=CreateWindowExW(WS_EX_CLIENTEDGE,WC_TREEVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TVS_HASBUTTONS|TVS_HASLINES|TVS_LINESATROOT|TVS_SHOWSELALWAYS,10,152,180,450,w,nullptr,g_instance,nullptr);
+        TreeView_SetBkColor(g_sidebar,RGB(24,24,24));
+        TreeView_SetTextColor(g_sidebar,RGB(238,238,238));
+        populateNavigationTree();
+        g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,200,152,380,450,w,controlId(ID_LIST),g_instance,nullptr);
         ListView_SetExtendedListViewStyle(g_list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP|LVS_EX_HEADERDRAGDROP);
         ListView_SetBkColor(g_list,RGB(24,24,24));
         ListView_SetTextBkColor(g_list,RGB(24,24,24));
@@ -2081,6 +2089,18 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     }
     case WM_NOTIFY: {
         NMHDR* header=reinterpret_cast<NMHDR*>(b);
+        if(header && header->hwndFrom==g_sidebar && header->code==TVN_SELCHANGEDW) {
+            auto* change=reinterpret_cast<NMTREEVIEWW*>(b);
+            if(change && !g_syncingNavigation) {
+                NavigationItemData* item=navigationData(change->itemNew.hItem);
+                if(item && !item->path.empty()) {
+                    std::error_code ec;
+                    if(fs::is_directory(item->path,ec) && !ec) navigateTo(item->path);
+                    else { statusText(L"This location is no longer available"); syncNavigationSelection(); }
+                }
+            }
+            return 0;
+        }
         if(header && header->hwndFrom==g_tabsControl && header->code==TCN_SELCHANGE) { switchTab(TabCtrl_GetCurSel(g_tabsControl)); return 0; }
         if(header && header->hwndFrom==g_list) {
             if(header->code==NM_CUSTOMDRAW) {
@@ -2154,6 +2174,18 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         break;
     }
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
+    case WM_DEVICECHANGE:
+        if(a==DBT_DEVICEARRIVAL || a==DBT_DEVICEREMOVECOMPLETE) {
+            populateNavigationTree();
+            std::error_code ec;
+            if(!g_current.empty() && (!fs::is_directory(g_current,ec) || ec)) {
+                const fs::path home=profileFolderPath();
+                if(!home.empty()) navigateTo(home);
+                else statusText(L"The current drive was removed");
+            } else syncNavigationSelection();
+            return TRUE;
+        }
+        break;
     case WM_HSCROLL:
         if((HWND)b==g_seek) {
             if(a==TB_THUMBTRACK) g_userSeeking=true;
@@ -2235,6 +2267,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         stopPlayer();
         if(g_thumbnailList) { if(g_list) ListView_SetImageList(g_list,nullptr,LVSIL_NORMAL); ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
         g_playbackMenu=nullptr; g_viewMenu=nullptr;
+        if(g_sidebar) TreeView_DeleteAllItems(g_sidebar);
+        g_navigationItems.clear(); g_sidebar=nullptr; g_syncingNavigation=false;
         g_thumbnailCache.clear(); g_thumbnailLru.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }
@@ -2334,6 +2368,56 @@ static int runTabsSelfTest() {
     DestroyWindow(window);
     return 0;
 }
+static int runNavigationTreeSelfTest() {
+    HWND window=CreateWindowW(L"WinHustWindow",L"WinHust navigation test",WS_OVERLAPPEDWINDOW,
+                              0,0,900,600,nullptr,nullptr,g_instance,nullptr);
+    if(!window) return 1;
+    if(!g_sidebar) { DestroyWindow(window); return 2; }
+    HTREEITEM quick=TreeView_GetRoot(g_sidebar);
+    HTREEITEM thisPc=quick?TreeView_GetNextSibling(g_sidebar,quick):nullptr;
+    if(!quick || !thisPc) { DestroyWindow(window); return 3; }
+    wchar_t label[64]{};
+    TVITEMW value{}; value.mask=TVIF_TEXT; value.hItem=quick; value.pszText=label; value.cchTextMax=64;
+    if(!TreeView_GetItem(g_sidebar,&value) || wcscmp(label,L"Quick access")!=0) {
+        DestroyWindow(window); return 4;
+    }
+    value={}; value.mask=TVIF_TEXT; value.hItem=thisPc; value.pszText=label; value.cchTextMax=64;
+    if(!TreeView_GetItem(g_sidebar,&value) || wcscmp(label,L"This PC")!=0) {
+        DestroyWindow(window); return 5;
+    }
+    HTREEITEM home=findNavigationItemForPath(g_current);
+    NavigationItemData* homeData=navigationData(home);
+    if(!home || !homeData || !sameNavigationPath(homeData->path,g_current)) {
+        DestroyWindow(window); return 6;
+    }
+    HTREEITEM drive=TreeView_GetChild(g_sidebar,thisPc);
+    NavigationItemData* driveData=navigationData(drive);
+    if(!drive || !driveData || !driveData->driveRoot) { DestroyWindow(window); return 7; }
+    const fs::path nested=driveData->path/L"WinHustNavigationTest"/L"child";
+    if(findNavigationItemForPath(nested)!=drive) { DestroyWindow(window); return 8; }
+    syncNavigationSelection();
+    if(TreeView_GetSelection(g_sidebar)!=home) { DestroyWindow(window); return 9; }
+
+    const fs::path original=g_current;
+    const auto backBefore=g_backHistory;
+    const auto forwardBefore=g_forwardHistory;
+    navigateTo(original/L"__winhust_missing_navigation_test__");
+    if(g_current!=original || g_backHistory!=backBefore || g_forwardHistory!=forwardBefore) {
+        DestroyWindow(window); return 10;
+    }
+    g_backHistory={original/L"__winhust_missing_history_test__"};
+    const auto invalidBack=g_backHistory;
+    navigateBack();
+    if(g_backHistory!=invalidBack || !g_forwardHistory.empty()) { DestroyWindow(window); return 11; }
+    g_backHistory=backBefore;
+    g_forwardHistory={original/L"__winhust_missing_history_test__"};
+    const auto invalidForward=g_forwardHistory;
+    navigateForward();
+    if(g_forwardHistory!=invalidForward || g_backHistory!=backBefore) { DestroyWindow(window); return 12; }
+    DestroyWindow(window);
+    return 0;
+}
+
 static int runFileOpsSelfTest() {
     wchar_t temp[MAX_PATH]{},tempFile[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,temp) || !GetTempFileNameW(temp,L"WH",0,tempFile)) return 1;
@@ -2469,6 +2553,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     int argc=0;
     LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     const bool tabsTest=argv && argc>=2 && _wcsicmp(argv[1],L"--tabs-test")==0;
+    const bool navigationTest=argv && argc>=2 && _wcsicmp(argv[1],L"--navigation-test")==0;
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-test")==0) {
         int result=runWicSelfTest(fs::path(argv[2]));
         LocalFree(argv);
@@ -2505,6 +2590,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW); wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
     if(!RegisterClassW(&wc)) return 1;
     if(tabsTest) { int result=runTabsSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
+    if(navigationTest) { int result=runNavigationTreeSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
     HWND w=CreateWindowW(wc.lpszClassName,L"WinHust | Files, Photos & Videos",
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1100,720,nullptr,nullptr,h,nullptr);
     if(!w) return 2;
