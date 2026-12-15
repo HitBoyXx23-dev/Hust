@@ -364,7 +364,13 @@ static void copySelectedFiles(bool cut) {
     if(dropSet && effectFormat) effectSet=SetClipboardData(effectFormat,effect)!=nullptr;
     CloseClipboard();
     if(!dropSet) { GlobalFree(drop); GlobalFree(effect); statusText(L"Could not copy selected items to clipboard"); return; }
-    if(!effectSet) GlobalFree(effect);
+    if(!effectSet) {
+        GlobalFree(effect);
+        if(cut) {
+            statusText(L"Items were copied to the clipboard, but Windows could not mark them as cut. Paste will copy.");
+            return;
+        }
+    }
     statusText((cut?L"Cut ":L"Copied ")+std::to_wstring(paths.size())+L" item(s)");
 }
 static bool readClipboardFiles(std::vector<fs::path>& paths,bool& move) {
