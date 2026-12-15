@@ -14,12 +14,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build native preview
-        shell: cmd
+        shell: pwsh
         run: |
-          for /f "usebackq tokens=*" %%i in (\`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath\`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
-          where cl || exit /b 1
-          mkdir dist
-          cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib windowscodecs.lib mfplay.lib mfplat.lib mfuuid.lib ole32.lib
+          $vswhere = Join-Path $env:ProgramFiles '(x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { throw "vswhere not found: $vswhere" }
+          $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio C++ x64 toolchain not found" }
+          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $command = 'call "' + $vcvars + '" && cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib windowscodecs.lib mfplay.lib mfplat.lib mfuuid.lib ole32.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test
         shell: pwsh
         run: |

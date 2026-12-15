@@ -2,46 +2,40 @@
 
 Updated: 2026-12-15
 
-## Branch and upstream
+## Current branch
 
 - Repository: https://github.com/HitBoyXx23-dev/Hust
 - Branch: `winhust/bootstrap`
-- WinRust reference: https://github.com/Lemxy/WinRust
-- Keep the Hust `main` branch untouched while WinHust is developed on this branch.
+- Upstream reference: https://github.com/Lemxy/WinRust
+- Keep the Hust `main` branch untouched.
 
-## Working executable
+## Current Windows preview
 
-A Windows x64 native preview build now exists. The current CI artifact is produced by `.github/workflows/winhust-preview.yml` and is named `WinHust-Windows-x64-preview`. It passes an automated process/window startup smoke test.
+A Windows x64 native preview was previously built and passed its startup smoke test. The current source adds:
+- Folder navigation, filename search, file sizes, and Photos/Videos filters.
+- WIC image preview inside the application.
+- Media Foundation MFPlay video playback inside the preview pane, subject to installed codecs.
+- Recycle Bin deletion with confirmation.
+- Copy selected path to clipboard.
+- Default-app opening for other file types.
 
-The preview is a C++ Win32 bridge, **not a Hust-compiled binary**. Do not represent it as a completed Hust application.
+The updated WIC/MFPlay version is pending its CI build. Do not distribute it until the latest workflow succeeds.
 
-## Preview capabilities
+The preview remains a temporary C++ Win32 implementation, not a Hust-compiled application. The Hust compiler and Windows FFI are not yet sufficient for the full application.
 
-- Browse local folders.
-- Filter current folder to Photos or Videos.
-- Search filenames in the current folder.
-- Display file sizes.
-- Preview images through WIC.
-- Play videos in the preview pane through Media Foundation MFPlay, subject to installed Windows codecs.
-- Open other files with the registered Windows application.
-- Recycle Bin delete with confirmation.
-- Copy full selected path.
+## Build workflow
 
-## Important technical boundary
+`.github/workflows/winhust-preview.yml` locates Visual Studio with vswhere, initializes the x64 toolchain, builds `dist/WinHust.exe`, starts it for a smoke test, and uploads `WinHust-Windows-x64-preview`.
 
-The Hust Rust-to-Hust translator produced files but did not create compilable Hust application source. It reported thousands of constructs that remain untranslated. The current Hust compiler/FFI path is not yet sufficient for this GUI.
+## Next steps
 
-The temporary native preview is therefore a practical stepping stone for testing the Windows UX and native API choices. It must later be replaced by Hust application modules when the compiler supports the required Windows ABI and native APIs.
-
-## Next work
-
-1. Confirm the WIC/MFPlay preview builds and passes smoke tests.
-2. Add UI interaction tests for browsing, filtering, image preview, video playback, and Recycle Bin deletion.
-3. Move enumeration, WIC decode, and thumbnail generation off the UI thread with cancellation and bounded memory.
-4. Add tabs, breadcrumbs, details view, rename, copy/move progress, photo zoom/rotate/slideshow, and media library roots.
-5. Benchmark against WinRust using identical datasets and machine conditions.
-6. Migrate the tested native behavior to Hust after native compiler/FFI support is ready.
+1. Fix any C++/Windows SDK errors surfaced by CI.
+2. Test image decode and video playback in a real Windows desktop session.
+3. Add asynchronous folder enumeration and image decode, cancellation, and bounded thumbnail memory.
+4. Add tabs, breadcrumbs, details view, rename/copy/move progress, photo zoom/rotate/slideshow, and multiple media-library roots.
+5. Benchmark against WinRust on identical Windows machines and datasets.
+6. Port tested application behavior to Hust when the compiler supports the required Win32 ABI and native interfaces.
 
 ## Safety
 
-No shell replacement, startup registration, or Windows Search changes. Keep this as a portable app. Do not promise codec support beyond what Windows reports on the target machine.
+No shell replacement, startup registration, or Windows Search changes. The app remains portable and runs alongside Windows Explorer.
