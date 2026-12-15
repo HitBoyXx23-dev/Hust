@@ -12,7 +12,9 @@ Updated: 2026-12-16
 ## Current Windows preview
 
 The native Win32 x64 preview is built by GitHub Actions. It currently includes:
-- Browse folders and drives, with Back/Forward/Up history.
+- Multiple Explorer tabs, with independent folder, search, media-filter, and Back/Forward history state.
+- New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
+- Browse folders and drives, with Back/Forward/Up navigation.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
 - Column sorting, with directories kept before files.
@@ -27,22 +29,21 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
-CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
+CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation with two tabs, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
 
 ## Build
 
-`.github/workflows/winhust-preview.yml` locates Visual Studio, builds `dist/WinHust.exe`, runs startup/WIC/ListView/MFPlay smoke checks, and uploads `WinHust-Windows-x64-preview`.
+`.github/workflows/winhust-preview.yml` locates Visual Studio, builds `dist/WinHust.exe`, runs startup/WIC/ListView/Tab/MFPlay smoke checks, and uploads `WinHust-Windows-x64-preview`.
 
 ## Next steps
 
-1. Confirm keyboard handling and dark ListView rendering pass CI.
-2. Add proper tabs and breadcrumb navigation.
-3. Add safe multi-select file operations, rename, copy/move progress.
-4. Add thumbnail caching and image metadata.
-5. Test real video playback on Windows 10/11 with different codecs.
-6. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
+1. Confirm tab switching and per-tab navigation state pass CI and interactive desktop testing.
+2. Add breadcrumb navigation and safe multi-select file operations.
+3. Add rename, copy/move progress, and thumbnail caching.
+4. Add image metadata and test real video playback on Windows 10/11 with different codecs.
+5. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
 
 ## Safety
 
