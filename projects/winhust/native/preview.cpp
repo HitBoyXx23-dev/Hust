@@ -65,7 +65,7 @@ struct ScanEntry {
 };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
 struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; int mode=0; std::wstring search; };
-struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::vector<BYTE> pixels; };
+struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::wstring camera,dateTaken; std::vector<BYTE> pixels; };
 fs::path g_current;
 std::vector<ScanEntry> g_entries;
 std::vector<fs::path> g_backHistory, g_forwardHistory;
@@ -308,7 +308,40 @@ static void clearPreview(const std::wstring& text) {
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
 }
-static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UINT& width,UINT& height) {
+static std::wstring readMetadataString(IWICMetadataQueryReader* reader,const wchar_t* query) {
+    if(!reader) return L"";
+    PROPVARIANT value; PropVariantInit(&value);
+    std::wstring result;
+    if(SUCCEEDED(reader->GetMetadataByName(query,&value))) {
+        if(value.vt==VT_LPWSTR && value.pwszVal) result=value.pwszVal;
+        else if(value.vt==VT_BSTR && value.bstrVal) result=value.bstrVal;
+        else if(value.vt==VT_LPSTR && value.pszVal) {
+            const int length=MultiByteToWideChar(CP_ACP,0,value.pszVal,-1,nullptr,0);
+            if(length>1) {
+                result.resize((size_t)length-1);
+                MultiByteToWideChar(CP_ACP,0,value.pszVal,-1,result.data(),length);
+            }
+        }
+    }
+    PropVariantClear(&value);
+    return result;
+}
+static std::wstring readFirstMetadataString(IWICMetadataQueryReader* reader,
+                                             std::initializer_list<const wchar_t*> queries) {
+    for(const wchar_t* query:queries) {
+        std::wstring value=readMetadataString(reader,query);
+        if(!value.empty()) return value;
+    }
+    return L"";
+}
+static std::wstring makeImageStatus(const fs::path& path,UINT width,UINT height,
+                                    const std::wstring& camera,const std::wstring& dateTaken) {
+    std::wstring status=path.filename().wstring()+L" | "+std::to_wstring(width)+L" x "+std::to_wstring(height);
+    if(!camera.empty()) status+=L" | "+camera;
+    if(!dateTaken.empty()) status+=L" | Taken "+dateTaken;
+    return status;
+}
+static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UINT& width,UINT& height,std::wstring& camera,std::wstring& dateTaken) {
     IWICImagingFactory* factory=nullptr;
     IWICBitmapDecoder* decoder=nullptr;
     IWICBitmapFrameDecode* frame=nullptr;
@@ -324,6 +357,7 @@ static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UI
                                 WICBitmapDitherTypeNone,nullptr,0.0,WICBitmapPaletteTypeCustom);
 
     WICBitmapTransformOptions orientation=WICBitmapTransformRotate0;
+    camera.clear(); dateTaken.clear();
     IWICMetadataQueryReader* metadata=nullptr;
     if(SUCCEEDED(hr) && SUCCEEDED(frame->GetMetadataQueryReader(&metadata)) && metadata) {
         PROPVARIANT value; PropVariantInit(&value);
@@ -343,6 +377,14 @@ static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UI
             }
         }
         PropVariantClear(&value);
+        const std::wstring make=readFirstMetadataString(metadata,{L"/app1/ifd/{ushort=271}",L"/ifd/{ushort=271}"});
+        const std::wstring model=readFirstMetadataString(metadata,{L"/app1/ifd/{ushort=272}",L"/ifd/{ushort=272}"});
+        camera=model;
+        if(camera.empty()) camera=make;
+        else if(!make.empty() && lower(camera).find(lower(make))==std::wstring::npos) camera=make+L" "+camera;
+        dateTaken=readFirstMetadataString(metadata,{
+            L"/app1/ifd/exif/{ushort=36867}",L"/ifd/exif/{ushort=36867}",
+            L"/app1/ifd/{ushort=306}",L"/ifd/{ushort=306}"});
         metadata->Release();
     }
     IWICBitmapSource* pixels=converter;
@@ -368,8 +410,8 @@ static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UI
 }
 static bool loadWicImage(const fs::path& path) {
     clearPreview(L"Loading image...");
-    std::vector<BYTE> decoded; UINT width=0,height=0;
-    HRESULT hr=decodeWicImage(path,decoded,width,height);
+    std::vector<BYTE> decoded; UINT width=0,height=0; std::wstring camera,dateTaken;
+    HRESULT hr=decodeWicImage(path,decoded,width,height,camera,dateTaken);
     if(FAILED(hr)) {
         clearPreview(L"Could not decode this image. It may need a Windows codec.");
         statusText(L"Image preview failed. Double-click to open with another app.");
@@ -379,7 +421,7 @@ static bool loadWicImage(const fs::path& path) {
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     g_previewText=path.filename().wstring();
     if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
-    statusText(path.filename().wstring()+L" | "+std::to_wstring(width)+L" x "+std::to_wstring(height));
+    statusText(makeImageStatus(path,width,height,camera,dateTaken));
     return true;
 }
 static void loadWicImageAsync(const fs::path& path) {
@@ -394,7 +436,7 @@ static void loadWicImageAsync(const fs::path& path) {
             result->path=path;
             HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             if(SUCCEEDED(com)) {
-                result->hr=decodeWicImage(path,result->pixels,result->width,result->height);
+                result->hr=decodeWicImage(path,result->pixels,result->width,result->height,result->camera,result->dateTaken);
                 CoUninitialize();
             } else result->hr=com;
             if(g_imageGeneration.load()!=generation) return;
@@ -1270,7 +1312,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_zoom=1.0; g_panX=0.0; g_panY=0.0;
         g_previewText=result->path.filename().wstring();
         InvalidateRect(g_preview,nullptr,TRUE);
-        statusText(result->path.filename().wstring()+L" | "+std::to_wstring(g_imageWidth)+L" x "+std::to_wstring(g_imageHeight));
+        statusText(makeImageStatus(result->path,g_imageWidth,g_imageHeight,result->camera,result->dateTaken));
         return 0;
     }
     case WM_SCAN_COMPLETE: {
