@@ -43,7 +43,7 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 
 ## Current status
 
-A working **Windows x64 native preview executable** is produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The latest successful build is available from [this GitHub Actions run](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49601404923), or download the [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49601404923/artifacts/16908034470).
+A working **Windows x64 native preview executable** is produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The latest successful build is available from [this GitHub Actions run](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49603206267), or download the [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49603206267/artifacts/16909592516).
 
 The preview currently includes:
 
@@ -54,9 +54,9 @@ The preview currently includes:
 - New folder, rename, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
 - Keyboard shortcuts for selection, navigation, file operations, filters, and media controls.
 - Asynchronous WIC image decoding, EXIF orientation, camera/date metadata, zoom, pan, clockwise/counterclockwise rotation, Left/Right previous/next photo navigation, and slideshow.
-- Media Foundation MFPlay preview with Play/Pause, Stop, seek, volume, mute, and selectable 0.5x–2x playback speed, subject to installed codecs.
+- Media Foundation MFPlay preview with Play/Pause, Stop, seek, volume, mute, selectable 0.5x–2x playback speed, natural-end handling, and optional looping, subject to installed codecs.
 
-CI also runs static source-invariant checks for the Hust modules, including non-destructive media-library filtering, pinned thumbnail lifetime, stale photo decode cleanup, video state consistency, and in-app folder navigation. These checks are regression guards, not a Hust compiler/type-check. The native preview smoke tests verify that the executable builds and opens, WIC decodes a generated BMP synchronously and asynchronously, the virtual ListView and tabs work, per-tab state restores, breadcrumbs and multi-selection work, file operation helpers pass, CF_HDROP clipboard data is valid, Shell thumbnail retrieval works, photo navigation skips non-image files, both rotation directions preserve pixel data, playback trackbars and speed choices are created, and MFPlay initializes. Asynchronous MFPlay failures are surfaced to the user. End-to-end playback, mute, speed, seeking, and codec compatibility still need testing with real media on Windows 10/11.
+CI also runs static source-invariant checks for the Hust modules, including non-destructive media-library filtering, pinned thumbnail lifetime, stale photo decode cleanup, video state consistency, and in-app folder navigation. These checks are regression guards, not a Hust compiler/type-check. The native preview smoke tests verify that the executable builds and opens, WIC decodes a generated BMP synchronously and asynchronously, the virtual ListView and tabs work, per-tab state restores, breadcrumbs and multi-selection work, file operation helpers pass, CF_HDROP clipboard data is valid, Shell thumbnail retrieval works, photo navigation skips non-image files, both rotation directions preserve pixel data, playback trackbars and speed choices are created, and MFPlay initializes. Asynchronous MFPlay failures are surfaced to the user. End-to-end playback, mute, speed, seeking, looping, and codec compatibility still need testing with real media on Windows 10/11.
 
 **Important:** the current preview is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust source architecture is being built alongside it, but the bootstrap interpreter and current source-level compiler pipeline cannot yet compile this GUI application. Native Hust compiler/FFI support is still a separate milestone. Do not describe the current preview as the finished Hust edition.
 
