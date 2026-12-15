@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <oleidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -45,6 +46,7 @@ static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
+static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77;
 static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -209,6 +211,80 @@ static std::vector<fs::path> selectedPaths() {
     }
     return paths;
 }
+static HGLOBAL buildDropFilesBlock(const std::vector<fs::path>& paths) {
+    if(paths.empty()) return nullptr;
+    size_t totalChars=1;
+    std::vector<std::wstring> names;
+    names.reserve(paths.size());
+    for(const auto& path:paths) {
+        names.push_back(path.wstring());
+        totalChars+=names.back().size()+1;
+    }
+    const size_t bytes=sizeof(DROPFILES)+totalChars*sizeof(wchar_t);
+    HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,bytes);
+    if(!memory) return nullptr;
+    auto* drop=reinterpret_cast<DROPFILES*>(GlobalLock(memory));
+    if(!drop) { GlobalFree(memory); return nullptr; }
+    drop->pFiles=sizeof(DROPFILES);
+    drop->fWide=TRUE;
+    wchar_t* output=reinterpret_cast<wchar_t*>(reinterpret_cast<BYTE*>(drop)+sizeof(DROPFILES));
+    for(const auto& name:names) {
+        memcpy(output,name.c_str(),(name.size()+1)*sizeof(wchar_t));
+        output+=name.size()+1;
+    }
+    *output=L'\0';
+    GlobalUnlock(memory);
+    return memory;
+}
+static void copySelectedFiles(bool cut) {
+    const auto paths=selectedPaths();
+    if(paths.empty()) { statusText(L"Select one or more files or folders first"); return; }
+    HGLOBAL drop=buildDropFilesBlock(paths);
+    if(!drop) { statusText(L"Could not prepare file clipboard data"); return; }
+    const UINT effectFormat=RegisterClipboardFormatW(L"Preferred DropEffect");
+    HGLOBAL effect=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,sizeof(DWORD));
+    if(!effect) { GlobalFree(drop); statusText(L"Could not prepare clipboard operation"); return; }
+    auto* effectValue=static_cast<DWORD*>(GlobalLock(effect));
+    if(!effectValue) { GlobalFree(drop); GlobalFree(effect); statusText(L"Could not lock clipboard data"); return; }
+    *effectValue=cut?DROPEFFECT_MOVE:DROPEFFECT_COPY;
+    GlobalUnlock(effect);
+    if(!OpenClipboard(g_main)) {
+        GlobalFree(drop); GlobalFree(effect); statusText(L"Could not open clipboard"); return;
+    }
+    const bool dropSet=EmptyClipboard() && SetClipboardData(CF_HDROP,drop)!=nullptr;
+    bool effectSet=false;
+    if(dropSet && effectFormat) effectSet=SetClipboardData(effectFormat,effect)!=nullptr;
+    CloseClipboard();
+    if(!dropSet) { GlobalFree(drop); GlobalFree(effect); statusText(L"Could not copy selected items to clipboard"); return; }
+    if(!effectSet) GlobalFree(effect);
+    statusText((cut?L"Cut ":L"Copied ")+std::to_wstring(paths.size())+L" item(s)");
+}
+static bool readClipboardFiles(std::vector<fs::path>& paths,bool& move) {
+    paths.clear(); move=false;
+    if(!OpenClipboard(g_main)) return false;
+    HDROP drop=reinterpret_cast<HDROP>(GetClipboardData(CF_HDROP));
+    if(!drop) { CloseClipboard(); return false; }
+    const UINT count=DragQueryFileW(drop,0xFFFFFFFF,nullptr,0);
+    for(UINT i=0;i<count;i++) {
+        const UINT length=DragQueryFileW(drop,i,nullptr,0);
+        if(!length) continue;
+        std::wstring value((size_t)length+1,L'\0');
+        DragQueryFileW(drop,i,value.data(),length+1);
+        value.resize(length);
+        paths.emplace_back(value);
+    }
+    const UINT effectFormat=RegisterClipboardFormatW(L"Preferred DropEffect");
+    if(effectFormat) {
+        HANDLE effect=GetClipboardData(effectFormat);
+        if(effect) {
+            auto* value=static_cast<const DWORD*>(GlobalLock(effect));
+            if(value) { move=(*value&DROPEFFECT_MOVE)!=0; GlobalUnlock(effect); }
+        }
+    }
+    CloseClipboard();
+    return !paths.empty();
+}
+
 static void updateTabLabel() {
     if(!g_tabsControl || g_activeTab<0 || (size_t)g_activeTab>=g_tabs.size()) return;
     std::wstring label=g_tabs[(size_t)g_activeTab].path.filename().wstring();
@@ -730,11 +806,16 @@ static void openSelected();
 static void recycleSelected();
 static void createNewFolder();
 static void renameSelected();
+static void copySelectedFiles(bool cut);
+static void pasteFiles();
 static bool handleShortcut(WPARAM key) {
     if(key=='T' && (GetKeyState(VK_CONTROL)&0x8000)) { createTab(); return true; }
     if(key=='W' && (GetKeyState(VK_CONTROL)&0x8000)) { closeTab(); return true; }
     if(key==VK_F2) { renameSelected(); return true; }
     if(key=='N' && (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_SHIFT)&0x8000)) { createNewFolder(); return true; }
+    if(key=='C' && (GetKeyState(VK_CONTROL)&0x8000)) { copySelectedFiles(false); return true; }
+    if(key=='X' && (GetKeyState(VK_CONTROL)&0x8000)) { copySelectedFiles(true); return true; }
+    if(key=='V' && (GetKeyState(VK_CONTROL)&0x8000)) { pasteFiles(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
@@ -772,6 +853,9 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         HMENU menu=CreatePopupMenu();
         AppendMenuW(menu,MF_STRING,ID_OPEN,L"Open");
         AppendMenuW(menu,MF_STRING,CMD_RENAME,L"Rename\tF2");
+        AppendMenuW(menu,MF_STRING,CMD_CUT,L"Cut\tCtrl+X");
+        AppendMenuW(menu,MF_STRING,CMD_COPY_FILES,L"Copy files\tCtrl+C");
+        AppendMenuW(menu,MF_STRING,CMD_PASTE,L"Paste\tCtrl+V");
         AppendMenuW(menu,MF_STRING,CMD_NEW_FOLDER,L"New folder");
         AppendMenuW(menu,MF_STRING,CMD_COPY_TO,L"Copy to...");
         AppendMenuW(menu,MF_STRING,CMD_MOVE_TO,L"Move to...");
@@ -977,25 +1061,21 @@ static bool pathIsWithin(const fs::path& child,const fs::path& parent) {
     }
     return true;
 }
-static void copyMoveSelected(bool move) {
-    const auto paths=selectedPaths();
-    if(paths.empty()) { statusText(L"Select one or more items first"); return; }
-    fs::path destination;
-    const std::wstring title=move?L"Choose a destination to move the selected items":L"Choose a destination to copy the selected items";
-    if(!chooseFolder(destination,title)) return;
+static bool performFileOperation(const std::vector<fs::path>& paths,const fs::path& requestedDestination,bool move) {
+    if(paths.empty()) return false;
     std::error_code ec;
-    destination=fs::weakly_canonical(destination,ec);
-    if(ec) { statusText(L"Could not resolve the destination folder"); return; }
+    fs::path destination=fs::weakly_canonical(requestedDestination,ec);
+    if(ec) { statusText(L"Could not resolve the destination folder"); return false; }
     for(const auto& source:paths) {
-        if(destination==source.parent_path()) {
-            statusText(L"The destination is already the item's current folder");
-            return;
+        if(move && destination==source.parent_path()) {
+            statusText(L"The selected item is already in this folder");
+            return false;
         }
         std::error_code typeError;
         if(fs::is_directory(source,typeError) && pathIsWithin(destination,source)) {
             MessageBoxW(g_main,L"A folder cannot be copied or moved into itself or one of its subfolders.",
                         L"WinHust",MB_OK|MB_ICONWARNING);
-            return;
+            return false;
         }
     }
     std::wstring from;
@@ -1003,19 +1083,30 @@ static void copyMoveSelected(bool move) {
     from.push_back(L'\0');
     std::wstring to=destination.wstring(); to.push_back(L'\0'); to.push_back(L'\0');
     SHFILEOPSTRUCTW operation{};
-    operation.hwnd=g_main;
-    operation.wFunc=move?FO_MOVE:FO_COPY;
-    operation.pFrom=from.c_str();
-    operation.pTo=to.c_str();
+    operation.hwnd=g_main; operation.wFunc=move?FO_MOVE:FO_COPY;
+    operation.pFrom=from.c_str(); operation.pTo=to.c_str();
     operation.fFlags=FOF_NOCONFIRMMKDIR|FOF_RENAMEONCOLLISION;
     const int result=SHFileOperationW(&operation);
     if(result!=0 || operation.fAnyOperationsAborted) {
         statusText(move?L"Move failed or was cancelled":L"Copy failed or was cancelled");
-        return;
+        return false;
     }
     statusText((move?L"Moved ":L"Copied ")+std::to_wstring(paths.size())+
                L" item(s) to "+destination.filename().wstring());
     if(move) refresh(g_current);
+    return true;
+}
+static void copyMoveSelected(bool move) {
+    const auto paths=selectedPaths();
+    if(paths.empty()) { statusText(L"Select one or more items first"); return; }
+    fs::path destination;
+    const std::wstring title=move?L"Choose a destination to move the selected items":L"Choose a destination to copy the selected items";
+    if(chooseFolder(destination,title)) performFileOperation(paths,destination,move);
+}
+static void pasteFiles() {
+    std::vector<fs::path> paths; bool move=false;
+    if(!readClipboardFiles(paths,move)) { statusText(L"Clipboard does not contain copied files or folders"); return; }
+    performFileOperation(paths,g_current,move);
 }
 static void createNewFolder() {
     std::wstring name;
@@ -1103,7 +1194,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     switch(m) {
     case WM_CREATE: {
         g_main=w;
-        HMENU bar=CreateMenu(); HMENU file=CreatePopupMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
+        HMENU bar=CreateMenu(); HMENU file=CreatePopupMenu(); HMENU edit=CreatePopupMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
         AppendMenuW(file,MF_STRING,CMD_NEW_TAB,L"New tab\tCtrl+T");
         AppendMenuW(file,MF_STRING,CMD_CLOSE_TAB,L"Close tab\tCtrl+W");
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
@@ -1112,6 +1203,10 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(file,MF_STRING,CMD_COPY_TO,L"Copy to...");
         AppendMenuW(file,MF_STRING,CMD_MOVE_TO,L"Move to...");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)file,L"File");
+        AppendMenuW(edit,MF_STRING,CMD_CUT,L"Cut\tCtrl+X");
+        AppendMenuW(edit,MF_STRING,CMD_COPY_FILES,L"Copy files\tCtrl+C");
+        AppendMenuW(edit,MF_STRING,CMD_PASTE,L"Paste\tCtrl+V");
+        AppendMenuW(bar,MF_POPUP,(UINT_PTR)edit,L"Edit");
         AppendMenuW(navigation,MF_STRING,CMD_BACK,L"Back");
         AppendMenuW(navigation,MF_STRING,CMD_FORWARD,L"Forward");
         AppendMenuW(navigation,MF_STRING,CMD_NAV_UP,L"Up");
@@ -1275,6 +1370,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_RENAME||id==ID_RENAME) renameSelected();
         else if(id==CMD_COPY_TO||id==ID_COPY_TO) copyMoveSelected(false);
         else if(id==CMD_MOVE_TO||id==ID_MOVE_TO) copyMoveSelected(true);
+        else if(id==CMD_CUT) copySelectedFiles(true);
+        else if(id==CMD_COPY_FILES) copySelectedFiles(false);
+        else if(id==CMD_PASTE) pasteFiles();
         else if(id>=ID_BREADCRUMB_BASE && (size_t)(id-ID_BREADCRUMB_BASE)<g_breadcrumbPaths.size()) navigateTo(g_breadcrumbPaths[(size_t)(id-ID_BREADCRUMB_BASE)]);
         else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
@@ -1387,6 +1485,11 @@ static int runFileOpsSelfTest() {
     if(!pathIsWithin(created,folder) || pathIsWithin(folder,created)) { fs::remove_all(folder); return 7; }
     fs::path duplicate;
     if(createFolderNamed(folder,L"Created",duplicate,error)) { fs::remove_all(folder); return 8; }
+    HGLOBAL block=buildDropFilesBlock({renamed,created});
+    if(!block) { fs::remove_all(folder); return 9; }
+    const UINT dropped=DragQueryFileW(reinterpret_cast<HDROP>(block),0xFFFFFFFF,nullptr,0);
+    GlobalFree(block);
+    if(dropped!=2) { fs::remove_all(folder); return 10; }
     fs::remove_all(folder);
     return 0;
 }
