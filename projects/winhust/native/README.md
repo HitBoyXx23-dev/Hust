@@ -13,7 +13,7 @@ The current Windows x64 preview is a native Win32 application prototype written 
 - Hidden files are hidden by default; Ctrl+H toggles visibility independently per tab.
 - Column sorting preserves selected paths and keyboard focus and displays an ascending/descending header marker. Tab switching restores sort, selection, and focus after the asynchronous scan.
 - New folder, rename, Properties (Alt+Enter), Recycle Bin deletion, copy/move to folder, and native Cut/Copy/Paste.
-- Context menu for Open, Rename, Properties, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
+- Context menu for Open, Open with, Rename, Properties, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin. Open With invokes the Windows app chooser for a single file.
 - Shell progress UI for copy/move, collision-safe destination naming, and protection against recursive self-copy/move.
 - Native clipboard data uses CF_HDROP and Preferred DropEffect for multi-item file copy/cut/paste.
 

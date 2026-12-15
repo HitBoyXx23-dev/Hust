@@ -53,7 +53,7 @@ static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHO
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
-static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336, CMD_SHOW_HIDDEN=337;
+static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336, CMD_SHOW_HIDDEN=337, CMD_OPEN_WITH=338;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
 static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -1256,6 +1256,7 @@ static void recycleSelected();
 static void createNewFolder();
 static void renameSelected();
 static void showProperties();
+static void openWithSelected();
 static void copySelectedFiles(bool cut);
 static void pasteFiles();
 static bool handleShortcut(WPARAM key) {
@@ -1319,6 +1320,7 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         HMENU menu=CreatePopupMenu();
         AppendMenuW(menu,MF_STRING,ID_OPEN,L"Open");
+        AppendMenuW(menu,MF_STRING,CMD_OPEN_WITH,L"Open with...");
         AppendMenuW(menu,MF_STRING,CMD_RENAME,L"Rename\tF2");
         AppendMenuW(menu,MF_STRING,CMD_CUT,L"Cut\tCtrl+X");
         AppendMenuW(menu,MF_STRING,CMD_COPY_FILES,L"Copy files\tCtrl+C");
@@ -1381,6 +1383,21 @@ static void showProperties() {
         return;
     }
     statusText(L"Opened properties for "+target.wstring());
+}
+static void openWithSelected() {
+    const auto paths=selectedPaths();
+    if(paths.size()!=1) {
+        statusText(L"Select one file to choose an application");
+        return;
+    }
+    std::error_code ec;
+    if(fs::is_directory(paths.front(),ec)) {
+        statusText(L"Open with is available for files, not folders");
+        return;
+    }
+    HINSTANCE result=ShellExecuteW(g_main,L"openas",paths.front().c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+    if((INT_PTR)result<=32)
+        statusText(L"Windows could not open the Open With dialog");
 }
 static void recycleSelected() {
     const auto paths=selectedPaths();
@@ -1734,6 +1751,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
         AppendMenuW(file,MF_STRING,CMD_NEW_FOLDER,L"New folder\tCtrl+Shift+N");
         AppendMenuW(file,MF_STRING,CMD_RENAME,L"Rename\tF2");
+        AppendMenuW(file,MF_STRING,CMD_OPEN_WITH,L"Open with...");
         AppendMenuW(file,MF_STRING,CMD_COPY_TO,L"Copy to...");
         AppendMenuW(file,MF_STRING,CMD_MOVE_TO,L"Move to...");
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
@@ -2046,6 +2064,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_COPY_TO||id==ID_COPY_TO) copyMoveSelected(false);
         else if(id==CMD_MOVE_TO||id==ID_MOVE_TO) copyMoveSelected(true);
         else if(id==CMD_PROPERTIES) showProperties();
+        else if(id==CMD_OPEN_WITH) openWithSelected();
         else if(id==CMD_SHOW_HIDDEN) toggleHiddenItems();
         else if(id==CMD_CUT) copySelectedFiles(true);
         else if(id==CMD_COPY_FILES) copySelectedFiles(false);
