@@ -1,42 +1,332 @@
 #define UNICODE
 #define _UNICODE
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
+#include <mfapi.h>
+#include <mfplay.h>
 #include <string>
 #include <vector>
 #include <filesystem>
-namespace fs=std::filesystem;
-HWND listbox, address, status;
-fs::path current;
-std::vector<fs::path> entries;
-int mode=0;
-void refresh(HWND w, fs::path p){
- std::error_code ec;
- if(!fs::is_directory(p,ec)){SetWindowTextW(status,L"Folder unavailable");return;}
- current=p; SetWindowTextW(address,p.c_str()); SendMessageW(listbox,LB_RESETCONTENT,0,0); entries.clear();
- for(fs::directory_iterator it(p,fs::directory_options::skip_permission_denied,ec),end; !ec && it!=end;it.increment(ec)){
- auto q=it->path(); bool dir=it->is_directory(ec); if(ec){ec.clear();continue;}
- auto ext=q.extension().wstring(); for(auto &ch:ext)ch=towlower(ch);
- if(!dir && mode==1 && ext!=L".jpg" && ext!=L".jpeg" && ext!=L".png" && ext!=L".bmp" && ext!=L".gif" && ext!=L".webp")continue;
- if(!dir && mode==2 && ext!=L".mp4" && ext!=L".mkv" && ext!=L".mov" && ext!=L".avi" && ext!=L".webm" && ext!=L".wmv")continue;
- entries.push_back(q); auto label=(dir?L"[Folder] ":L"")+q.filename().wstring(); SendMessageW(listbox,LB_ADDSTRING,0,(LPARAM)label.c_str());
- }
- SetWindowTextW(status,(std::to_wstring(entries.size())+L" items | Media opens in Windows default player").c_str());
+#include <algorithm>
+#include <cstdint>
+
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "mfplay.lib")
+#pragma comment(lib, "mfplat.lib")
+#pragma comment(lib, "mfuuid.lib")
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "shell32.lib")
+
+namespace fs = std::filesystem;
+static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
+static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
+static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
+static constexpr UINT WM_PLAYER_READY=WM_APP+7;
+
+HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
+HINSTANCE g_instance=nullptr;
+fs::path g_current;
+std::vector<fs::path> g_entries;
+int g_mode=0;
+std::wstring g_searchText;
+std::vector<BYTE> g_pixels;
+UINT g_imageWidth=0, g_imageHeight=0;
+std::wstring g_previewText=L"Select a photo or video to preview";
+IMFPMediaPlayer* g_player=nullptr;
+bool g_comReady=false, g_mfReady=false;
+
+static std::wstring lower(std::wstring s) {
+    std::transform(s.begin(),s.end(),s.begin(),[](wchar_t c){return (wchar_t)towlower(c);});
+    return s;
 }
-LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
- switch(m){
- case WM_CREATE:{
- const wchar_t* names[]={L"Files",L"Photos",L"Videos",L"Up",L"Go"};
- for(int i=0;i<5;i++)CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE,10+i*90,10,85,30,w,(HMENU)(INT_PTR)(100+i),nullptr,nullptr);
- address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)200,nullptr,nullptr);
- listbox=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,10,88,700,400,w,(HMENU)201,nullptr,nullptr);
- status=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE,10,500,700,24,w,nullptr,nullptr,nullptr);
- wchar_t home[MAX_PATH]; if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home)))refresh(w,home);else refresh(w,L"C:\\");return 0;}
- case WM_SIZE:{int x=LOWORD(b),y=HIWORD(b);MoveWindow(address,10,50,max(1,x-20),28,TRUE);MoveWindow(listbox,10,88,max(1,x-20),max(1,y-120),TRUE);MoveWindow(status,10,max(90,y-28),max(1,x-20),24,TRUE);return 0;}
- case WM_COMMAND:{int id=LOWORD(a);if(id>=100&&id<=102){mode=id-100;refresh(w,current);}else if(id==103){auto p=current.parent_path();if(!p.empty())refresh(w,p);}else if(id==104){int n=GetWindowTextLengthW(address);std::wstring p(n+1,L'\0');GetWindowTextW(address,p.data(),n+1);p.resize(n);refresh(w,p);}else if(id==201&&HIWORD(a)==LBN_DBLCLK){auto i=SendMessageW(listbox,LB_GETCURSEL,0,0);if(i>=0&&(size_t)i<entries.size()){auto p=entries[i];std::error_code ec;if(fs::is_directory(p,ec))refresh(w,p);else ShellExecuteW(w,L"open",p.c_str(),nullptr,nullptr,SW_SHOWNORMAL);}}return 0;}
- case WM_CTLCOLORLISTBOX:case WM_CTLCOLOREDIT:case WM_CTLCOLORSTATIC:SetTextColor((HDC)a,RGB(240,240,240));SetBkColor((HDC)a,RGB(24,24,24));return (LRESULT)GetStockObject(BLACK_BRUSH);
- case WM_DESTROY:PostQuitMessage(0);return 0;
- }return DefWindowProcW(w,m,a,b);
+static bool imageExt(const std::wstring& e) {
+    auto x=lower(e);
+    return x==L".jpg"||x==L".jpeg"||x==L".jpe"||x==L".png"||x==L".bmp"||
+           x==L".gif"||x==L".tif"||x==L".tiff"||x==L".webp"||x==L".ico"||
+           x==L".heic"||x==L".avif";
 }
-int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show){WNDCLASSW wc{};wc.hInstance=h;wc.lpfnWndProc=proc;wc.lpszClassName=L"WinHustPreview";wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);if(!RegisterClassW(&wc))return 1;HWND w=CreateWindowW(wc.lpszClassName,L"WinHust - Native bridge preview",WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,CW_USEDEFAULT,900,650,nullptr,nullptr,h,nullptr);if(!w)return 2;ShowWindow(w,show);MSG msg;while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return 0;}
+static bool videoExt(const std::wstring& e) {
+    auto x=lower(e);
+    return x==L".mp4"||x==L".m4v"||x==L".mov"||x==L".wmv"||x==L".avi"||
+           x==L".mkv"||x==L".webm"||x==L".mpeg"||x==L".mpg"||x==L".3gp";
+}
+static void statusText(const std::wstring& s) { if(g_status) SetWindowTextW(g_status,s.c_str()); }
+static void stopPlayer() {
+    if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
+}
+static void clearPreview(const std::wstring& text) {
+    stopPlayer();
+    g_pixels.clear(); g_imageWidth=0; g_imageHeight=0; g_previewText=text;
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
+}
+static bool loadWicImage(const fs::path& path) {
+    clearPreview(L"Loading image...");
+    IWICImagingFactory* factory=nullptr;
+    IWICBitmapDecoder* decoder=nullptr;
+    IWICBitmapFrameDecode* frame=nullptr;
+    IWICFormatConverter* converter=nullptr;
+    HRESULT hr=CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&factory));
+    if(SUCCEEDED(hr)) hr=factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,
+                                WICDecodeMetadataCacheOnLoad,&decoder);
+    if(SUCCEEDED(hr)) hr=decoder->GetFrame(0,&frame);
+    if(SUCCEEDED(hr)) hr=factory->CreateFormatConverter(&converter);
+    if(SUCCEEDED(hr)) hr=converter->Initialize(frame,GUID_WICPixelFormat32bppBGRA,
+                                WICBitmapDitherTypeNone,nullptr,0.0,WICBitmapPaletteTypeCustom);
+    UINT width=0,height=0;
+    if(SUCCEEDED(hr)) hr=converter->GetSize(&width,&height);
+    if(SUCCEEDED(hr) && (width==0||height==0||width>30000||height>30000||
+                         (uint64_t)width*height*4>512ull*1024*1024)) hr=E_OUTOFMEMORY;
+    std::vector<BYTE> decoded;
+    if(SUCCEEDED(hr)) {
+        decoded.resize((size_t)width*(size_t)height*4);
+        hr=converter->CopyPixels(nullptr,width*4,(UINT)decoded.size(),decoded.data());
+    }
+    if(converter) converter->Release();
+    if(frame) frame->Release();
+    if(decoder) decoder->Release();
+    if(factory) factory->Release();
+    if(FAILED(hr)) {
+        clearPreview(L"Could not decode this image. It may need a Windows codec.");
+        statusText(L"Image preview failed. Double-click to open with another app.");
+        return false;
+    }
+    g_pixels=std::move(decoded); g_imageWidth=width; g_imageHeight=height;
+    g_previewText=path.filename().wstring();
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
+    statusText(path.filename().wstring()+L" | "+std::to_wstring(width)+L" x "+std::to_wstring(height));
+    return true;
+}
+static void showSelection() {
+    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    if(index<0||(size_t)index>=g_entries.size()) { clearPreview(L"Select a photo or video to preview"); return; }
+    const fs::path path=g_entries[(size_t)index];
+    std::error_code ec;
+    if(fs::is_directory(path,ec)) { clearPreview(L"Folder"); return; }
+    if(imageExt(path.extension().wstring())) { loadWicImage(path); return; }
+    if(videoExt(path.extension().wstring())) {
+        clearPreview(L"Video selected. Double-click to play in this window.");
+        statusText(path.filename().wstring()+L" | Double-click to play");
+        return;
+    }
+    clearPreview(path.filename().wstring()+L"\nDouble-click to open");
+}
+static void refresh(fs::path p) {
+    std::error_code ec;
+    if(!fs::is_directory(p,ec)) { statusText(L"Folder unavailable or access denied"); return; }
+    g_current=fs::weakly_canonical(p,ec);
+    if(ec) g_current=p;
+    SetWindowTextW(g_address,g_current.c_str());
+    SendMessageW(g_list,LB_RESETCONTENT,0,0);
+    g_entries.clear();
+    for(fs::directory_iterator it(g_current,fs::directory_options::skip_permission_denied,ec),end;
+        !ec && it!=end;it.increment(ec)) {
+        const fs::path q=it->path();
+        bool dir=it->is_directory(ec);
+        if(ec) { ec.clear(); continue; }
+        const std::wstring ext=q.extension().wstring();
+        if(!dir && g_mode==1 && !imageExt(ext)) continue;
+        if(!dir && g_mode==2 && !videoExt(ext)) continue;
+        if(!g_searchText.empty() && lower(q.filename().wstring()).find(lower(g_searchText))==std::wstring::npos) continue;
+        g_entries.push_back(q);
+    }
+    std::sort(g_entries.begin(),g_entries.end(),[](const fs::path& a,const fs::path& b) {
+        std::error_code ea,eb; bool da=fs::is_directory(a,ea),db=fs::is_directory(b,eb);
+        if(da!=db) return da>db;
+        return lower(a.filename().wstring())<lower(b.filename().wstring());
+    });
+    for(const auto& q:g_entries) {
+        std::error_code e;
+        const bool dir=fs::is_directory(q,e);
+        std::wstring label=(dir?L"[Folder] ":L"")+q.filename().wstring();
+        if(!dir) {
+            auto bytes=fs::file_size(q,e);
+            if(!e) label+=L"   ("+std::to_wstring(bytes/1024)+L" KB)";
+        }
+        SendMessageW(g_list,LB_ADDSTRING,0,(LPARAM)label.c_str());
+    }
+    clearPreview(L"Select a photo or video to preview");
+    statusText(std::to_wstring(g_entries.size())+L" items");
+}
+class PlayerCallback final : public IMFPMediaPlayerCallback {
+    volatile LONG refs=1;
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** out) override {
+        if(!out) return E_POINTER;
+        *out=nullptr;
+        if(riid==IID_IUnknown || riid==__uuidof(IMFPMediaPlayerCallback)) {
+            *out=static_cast<IMFPMediaPlayerCallback*>(this); AddRef(); return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
+    STDMETHODIMP_(ULONG) Release() override {
+        ULONG n=(ULONG)InterlockedDecrement(&refs); if(!n) delete this; return n;
+    }
+    void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER* event) override {
+        if(!event || FAILED(event->hrEvent) || !g_player) return;
+        if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_CREATED) {
+            auto* created=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(event);
+            if(created->pMediaItem) g_player->SetMediaItem(created->pMediaItem);
+        } else if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_SET) {
+            g_player->Play();
+        }
+    }
+};
+static bool playVideo(const fs::path& path) {
+    clearPreview(L"Opening video...");
+    if(!g_mfReady) { statusText(L"Media Foundation could not initialize on this PC."); return false; }
+    if(!g_player) {
+        auto* callback=new(std::nothrow) PlayerCallback();
+        if(!callback) return false;
+        HRESULT hr=MFCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
+        callback->Release();
+        if(FAILED(hr)) { g_player=nullptr; statusText(L"Could not create the Windows media player."); return false; }
+    } else {
+        g_player->Stop();
+        g_player->ClearMediaItem();
+    }
+    HRESULT hr=g_player->CreateMediaItemFromURL(path.c_str(),TRUE,0,nullptr);
+    if(FAILED(hr)) {
+        statusText(L"Windows Media Foundation could not open this video. Try another codec.");
+        return false;
+    }
+    g_previewText=path.filename().wstring();
+    statusText(L"Opening video with Windows Media Foundation...");
+    InvalidateRect(g_preview,nullptr,TRUE);
+    return true;
+}
+static void openSelected() {
+    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    if(index<0||(size_t)index>=g_entries.size()) return;
+    const fs::path path=g_entries[(size_t)index];
+    std::error_code ec;
+    if(fs::is_directory(path,ec)) refresh(path);
+    else if(videoExt(path.extension().wstring())) playVideo(path);
+    else ShellExecuteW(g_main,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
+static void recycleSelected() {
+    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    if(index<0||(size_t)index>=g_entries.size()) return;
+    const fs::path path=g_entries[(size_t)index];
+    std::wstring prompt=L"Move this item to the Recycle Bin?\n\n"+path.filename().wstring();
+    if(MessageBoxW(g_main,prompt.c_str(),L"WinHust",MB_YESNO|MB_ICONWARNING)!=IDYES) return;
+    std::wstring from=path.wstring(); from.push_back(L'\0'); from.push_back(L'\0');
+    SHFILEOPSTRUCTW op{}; op.hwnd=g_main; op.wFunc=FO_DELETE; op.pFrom=from.c_str();
+    op.fFlags=FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT;
+    int result=SHFileOperationW(&op);
+    if(result!=0||op.fAnyOperationsAborted) statusText(L"Delete failed or was cancelled.");
+    else refresh(g_current);
+}
+static void copySelectedPath() {
+    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    if(index<0||(size_t)index>=g_entries.size()) return;
+    if(!OpenClipboard(g_main)) return;
+    EmptyClipboard();
+    const std::wstring value=g_entries[(size_t)index].wstring();
+    HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,(value.size()+1)*sizeof(wchar_t));
+    if(memory) {
+        void* p=GlobalLock(memory);
+        if(p) { memcpy(p,value.c_str(),(value.size()+1)*sizeof(wchar_t)); GlobalUnlock(memory); SetClipboardData(CF_UNICODETEXT,memory); }
+        else GlobalFree(memory);
+    }
+    CloseClipboard();
+    statusText(L"Path copied to clipboard");
+}
+static void layout(HWND w,int width,int height) {
+    MoveWindow(g_address,10,50,max(100,width-210),28,TRUE);
+    MoveWindow(GetDlgItem(w,ID_GO),width-190,50,180,28,TRUE);
+    MoveWindow(g_search,width-300,10,290,28,TRUE);
+    int bodyTop=88, bodyHeight=max(80,height-126), listWidth=max(220,width*42/100);
+    MoveWindow(g_list,10,bodyTop,listWidth,bodyHeight,TRUE);
+    MoveWindow(g_preview,listWidth+20,bodyTop,max(100,width-listWidth-30),bodyHeight,TRUE);
+    MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
+}
+static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_PAINT) {
+        PAINTSTRUCT ps; HDC dc=BeginPaint(w,&ps);
+        RECT rc; GetClientRect(w,&rc);
+        HBRUSH bg=CreateSolidBrush(RGB(18,18,18)); FillRect(dc,&rc,bg); DeleteObject(bg);
+        if(!g_pixels.empty()&&g_imageWidth&&g_imageHeight) {
+            const int cw=rc.right-rc.left,ch=rc.bottom-rc.top;
+            double scale=min((double)cw/g_imageWidth,(double)ch/g_imageHeight);
+            int dw=(int)(g_imageWidth*scale),dh=(int)(g_imageHeight*scale);
+            int x=(cw-dw)/2,y=(ch-dh)/2;
+            BITMAPINFO info{}; info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth=(LONG)g_imageWidth; info.bmiHeader.biHeight=-(LONG)g_imageHeight;
+            info.bmiHeader.biPlanes=1; info.bmiHeader.biBitCount=32; info.bmiHeader.biCompression=BI_RGB;
+            SetStretchBltMode(dc,HALFTONE);
+            StretchDIBits(dc,x,y,dw,dh,0,0,g_imageWidth,g_imageHeight,g_pixels.data(),&info,DIB_RGB_COLORS,SRCCOPY);
+        } else {
+            SetBkMode(dc,TRANSPARENT); SetTextColor(dc,RGB(220,220,220));
+            RECT textRc=rc; InflateRect(&textRc,-24,-24);
+            DrawTextW(dc,g_previewText.c_str(),-1,&textRc,DT_CENTER|DT_VCENTER|DT_WORDBREAK);
+        }
+        EndPaint(w,&ps); return 0;
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    switch(m) {
+    case WM_CREATE: {
+        const wchar_t* names[]={L"Files",L"Photos",L"Videos",L"Up",L"Open",L"Recycle",L"Copy path"};
+        const int ids[]={ID_FILES,ID_PHOTOS,ID_VIDEOS,ID_UP,ID_OPEN,ID_DELETE,ID_COPY};
+        for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,(HMENU)(INT_PTR)ids[i],g_instance,nullptr);
+        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)ID_ADDRESS,g_instance,nullptr);
+        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,(HMENU)ID_GO,g_instance,nullptr);
+        g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,(HMENU)ID_SEARCH,g_instance,nullptr);
+        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,(HMENU)ID_LIST,g_instance,nullptr);
+        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
+        g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
+        wchar_t home[MAX_PATH];
+        if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))) refresh(home); else refresh(L"C:\\");
+        return 0;
+    }
+    case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
+    case WM_COMMAND: {
+        int id=LOWORD(a), code=HIWORD(a);
+        if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
+        else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) refresh(p); }
+        else if(id==ID_GO) { int n=GetWindowTextLengthW(g_address); std::wstring p((size_t)n+1,L'\0'); GetWindowTextW(g_address,p.data(),n+1); p.resize(n); refresh(p); }
+        else if(id==ID_OPEN) openSelected();
+        else if(id==ID_DELETE) recycleSelected();
+        else if(id==ID_COPY) copySelectedPath();
+        else if(id==ID_SEARCH&&code==EN_CHANGE) { int n=GetWindowTextLengthW(g_search); std::wstring q((size_t)n+1,L'\0'); GetWindowTextW(g_search,q.data(),n+1); q.resize(n); g_searchText=q; refresh(g_current); }
+        else if(id==ID_LIST&&code==LBN_SELCHANGE) showSelection();
+        else if(id==ID_LIST&&code==LBN_DBLCLK) openSelected();
+        return 0;
+    }
+    case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
+        HDC dc=(HDC)a; SetTextColor(dc,RGB(238,238,238)); SetBkColor(dc,RGB(24,24,24));
+        static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
+    }
+    case WM_DESTROY:
+        if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
+        PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
+    g_instance=h;
+    HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    g_comReady=SUCCEEDED(com);
+    HRESULT mf=MFStartup(MF_VERSION,MFSTARTUP_FULL);
+    g_mfReady=SUCCEEDED(mf);
+    WNDCLASSW preview{}; preview.hInstance=h; preview.lpfnWndProc=previewProc;
+    preview.lpszClassName=L"WinHustPreviewPane"; preview.hCursor=LoadCursor(nullptr,IDC_ARROW);
+    preview.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH); RegisterClassW(&preview);
+    WNDCLASSW wc{}; wc.hInstance=h; wc.lpfnWndProc=mainProc; wc.lpszClassName=L"WinHustWindow";
+    wc.hCursor=LoadCursor(nullptr,IDC_ARROW); wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
+    if(!RegisterClassW(&wc)) return 1;
+    HWND w=CreateWindowW(wc.lpszClassName,L"WinHust | Files, Photos & Videos",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1100,720,nullptr,nullptr,h,nullptr);
+    if(!w) return 2;
+    g_main=w; ShowWindow(w,show); UpdateWindow(w);
+    MSG msg; while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    if(g_mfReady) MFShutdown();
+    if(g_comReady) CoUninitialize();
+    return 0;
+}

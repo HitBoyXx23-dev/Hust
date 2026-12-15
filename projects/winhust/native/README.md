@@ -1,3 +1,38 @@
-# Native bridge preview
+# WinHust native preview status
 
-Temporary C++ Win32 prototype, not a Hust-compiled application. Provides folder navigation and photo/video extension filters; opens media using Windows default applications. No shell replacement. The Hust compiler and native ABI remain unfinished. Build and smoke test via winhust-preview.yml. No performance claims.
+This Windows preview is a native Win32 application prototype. It is **not yet compiled from Hust**.
+
+## Current preview functionality
+
+- Browse folders and drives using the Windows filesystem.
+- Filter the current directory to Photos or Videos.
+- Search visible filenames.
+- Show file sizes in the list.
+- Preview supported images using Windows Imaging Component (WIC).
+- Play supported videos in the preview pane using Media Foundation (MFPlay), where Windows has a compatible codec.
+- Open unsupported files using the Windows default application.
+- Move selected files/folders to the Recycle Bin after confirmation.
+- Copy the selected full path to the clipboard.
+- Dark basic interface; normal Windows shell is not modified.
+
+## Build and download
+
+The GitHub Actions workflow `.github/workflows/winhust-preview.yml` builds x64 `WinHust.exe`, launches it for a smoke test, and uploads a ZIP artifact named `WinHust-Windows-x64-preview`.
+
+## Known limitations
+
+- This is a proof-of-functionality native bridge written in C++, not the final Hust application.
+- The interface is deliberately simple and needs a full UX pass.
+- WIC and Media Foundation format support depends on codecs installed on the target Windows machine.
+- Directory enumeration is synchronous and can take time in very large folders.
+- The media library currently filters one folder at a time; recursive indexing and change notifications are future work.
+- No installer, shell replacement, or automatic startup behavior is included.
+- No performance comparison with WinRust has been run.
+
+## Next steps
+
+1. Verify WIC image previews and Media Foundation playback on Windows 10 and 11.
+2. Move directory enumeration and thumbnail generation to cancellable workers.
+3. Add virtualized details view, tabs, breadcrumbs, file-operation progress, and rename.
+4. Add photo zoom/rotate/slideshow and media-library roots.
+5. Replace the temporary native prototype with Hust modules once the Hust compiler and Windows FFI can build and link the required native services.
