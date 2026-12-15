@@ -41,6 +41,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify audio and subtitle track selection where exposed by the source.
 - Test hardware decode and software fallback.
 - Test missing codec, unsupported stream, corrupt file, device removal, and media-session failure.
+- Verify asynchronous media-open and play failures leave the loading state and display a useful error.
 - Close the window during buffering and verify all media resources are released.
 - Verify resume position is saved and restored without writing on every frame.
 

@@ -18,6 +18,7 @@ $cache = 'projects/winhust/src/core/thumbnail_cache.hs'
 $photos = 'projects/winhust/src/apps/photos.hs'
 $videos = 'projects/winhust/src/apps/videos.hs'
 $explorer = 'projects/winhust/src/apps/explorer.hs'
+$preview = 'projects/winhust/native/preview.cpp'
 
 Assert-Contains $model 'all_items: list<MediaItem>' 'media library retains an unfiltered source collection'
 Assert-Contains $library 'contains_media_path(state.all_items, item.path)' 'scan batches deduplicate against all discovered items'
@@ -42,5 +43,11 @@ Assert-Contains $videos 'state.subtitle_track = track' 'subtitle selection is co
 
 Assert-Contains $explorer 'return navigate(state, entry.path)' 'opening a folder navigates within WinHust'
 Assert-NotContains $explorer 'return native.winhust.shell.open_folder(entry.path)' 'folder activation must not launch a separate Explorer window'
+
+Assert-Contains $preview 'TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79' 'playback and search timers have distinct IDs'
+Assert-Contains $preview 'static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE' 'timer collision is caught at compile time'
+Assert-Contains $preview 'ICC_BAR_CLASSES' 'trackbar controls are initialized'
+Assert-Contains $preview 'WM_PLAYER_FAILED' 'asynchronous media failures reach the UI'
+Assert-Contains $preview 'runControlsSelfTest' 'trackbar creation and range behavior are smoke-tested'
 
 Write-Host 'WinHust Hust-source invariant checks passed.'

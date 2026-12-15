@@ -2,6 +2,10 @@
 
 Updated: 2026-12-16
 
+## Latest native preview reliability pass
+
+The playback and search debounce timers now use distinct IDs, with a compile-time assertion preventing a future collision. Common-controls initialization now explicitly includes trackbars, and CI creates both playback sliders and verifies their ranges. MFPlay asynchronous failures from media creation, setting the media item, or starting playback are sent back to the UI and produce a clear error instead of leaving the player stuck in a loading state.
+
 ## Latest source correctness pass
 
 The Hust application modules now retain an unfiltered media-library collection so changing search queries does not discard scan results. Scan batches deduplicate against that source collection, and file updates/removals update it before the visible query is reapplied. Thumbnail cache replacement and clearing now protect pinned image handles, and budget checks avoid unsigned addition overflow. Photos invalidate late decode callbacks and release stale image handles when navigating, failing, or emptying the gallery. Video state is committed only after native controls succeed, restored positions are clamped, media-ready updates the playing state, and looping restarts playback. Explorer folder activation now navigates within the app.
@@ -39,7 +43,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB. The thumbnail cache is capped at 256 images and evicts least-recently-used entries.
 
-CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, Shell thumbnail retrieval from a generated BMP, and MFPlay initialization. The seek/volume controls still require real media playback testing with different codecs on a desktop.
+CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, Shell thumbnail retrieval from a generated BMP, playback trackbar creation/ranges, and MFPlay initialization. The seek/volume controls are created and range-tested in CI; media-open failures are surfaced instead of leaving the preview stuck. End-to-end playback, seeking, and codec compatibility still require real media testing on a desktop.
 
 This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
 

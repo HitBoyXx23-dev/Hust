@@ -54,10 +54,11 @@ static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
 static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334;
-static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78;
-static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
+static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
+static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
+static constexpr UINT WM_PLAYER_FAILED=WM_APP+11;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
@@ -675,12 +676,26 @@ public:
         ULONG n=(ULONG)InterlockedDecrement(&refs); if(!n) delete this; return n;
     }
     void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER* event) override {
-        if(!event || FAILED(event->hrEvent) || !g_player || generation!=g_playerGeneration.load()) return;
+        if(!event || !g_player || generation!=g_playerGeneration.load()) return;
+        if(FAILED(event->hrEvent)) {
+            if(g_main) PostMessageW(g_main,WM_PLAYER_FAILED,(WPARAM)generation,(LPARAM)event->hrEvent);
+            return;
+        }
         if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_CREATED) {
             auto* created=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(event);
-            if(created->pMediaItem) g_player->SetMediaItem(created->pMediaItem);
+            if(!created->pMediaItem) {
+                if(g_main) PostMessageW(g_main,WM_PLAYER_FAILED,(WPARAM)generation,(LPARAM)E_FAIL);
+                return;
+            }
+            HRESULT hr=g_player->SetMediaItem(created->pMediaItem);
+            if(FAILED(hr) && g_main)
+                PostMessageW(g_main,WM_PLAYER_FAILED,(WPARAM)generation,(LPARAM)hr);
         } else if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_SET) {
-            if(SUCCEEDED(g_player->Play()) && g_main) PostMessageW(g_main,WM_PLAYER_READY,(WPARAM)generation,0);
+            HRESULT hr=g_player->Play();
+            if(g_main) {
+                if(SUCCEEDED(hr)) PostMessageW(g_main,WM_PLAYER_READY,(WPARAM)generation,0);
+                else PostMessageW(g_main,WM_PLAYER_FAILED,(WPARAM)generation,(LPARAM)hr);
+            }
         }
     }
 };
@@ -1576,6 +1591,12 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         updatePlaybackControls();
         InvalidateRect(g_preview,nullptr,TRUE);
         return 0;
+    case WM_PLAYER_FAILED:
+        if((uint64_t)a!=g_playerGeneration.load()) return 0;
+        stopPlayer();
+        statusText(L"Could not play this video. It may be damaged or require a Windows codec that is not installed.");
+        InvalidateRect(g_preview,nullptr,TRUE);
+        return 0;
     case WM_THUMBNAIL_COMPLETE: {
         std::unique_ptr<ThumbnailResult> result(reinterpret_cast<ThumbnailResult*>(b));
         if(!result) return 0;
@@ -1858,6 +1879,26 @@ static int runFileOpsSelfTest() {
     fs::remove_all(folder);
     return 0;
 }
+static int runControlsSelfTest() {
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};
+    if(!InitCommonControlsEx(&controls)) return 1;
+    HWND parent=CreateWindowW(L"STATIC",L"WinHust control test",WS_POPUP,0,0,320,80,
+                              nullptr,nullptr,g_instance,nullptr);
+    if(!parent) return 2;
+    HWND seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ,
+                              8,8,220,28,parent,controlId(ID_SEEK),g_instance,nullptr);
+    HWND volume=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ,
+                                8,40,120,28,parent,controlId(ID_VOLUME),g_instance,nullptr);
+    if(!seek || !volume) { DestroyWindow(parent); return 3; }
+    SendMessageW(seek,TBM_SETRANGE,TRUE,MAKELONG(0,1000));
+    SendMessageW(volume,TBM_SETRANGE,TRUE,MAKELONG(0,100));
+    SendMessageW(seek,TBM_SETPOS,TRUE,500);
+    SendMessageW(volume,TBM_SETPOS,TRUE,75);
+    const bool valid=SendMessageW(seek,TBM_GETPOS,0,0)==500 &&
+                     SendMessageW(volume,TBM_GETPOS,0,0)==75;
+    DestroyWindow(parent);
+    return valid?0:4;
+}
 static int runThumbnailSelfTest(const fs::path& path) {
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};
     if(!InitCommonControlsEx(&controls)) return 1;
@@ -1894,6 +1935,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--listview-test")==0) { int result=runListViewSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--fileops-test")==0) { int result=runFileOpsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--thumbnail-test")==0) { int result=runThumbnailSelfTest(fs::path(argv[2])); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--controls-test")==0) { int result=runControlsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);
@@ -1901,7 +1943,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
         return result;
     }
     if(argv) LocalFree(argv);
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES};
     if(!InitCommonControlsEx(&controls)) { if(g_comReady) CoUninitialize(); return 9; }
     HRESULT mf=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     g_mfReady=SUCCEEDED(mf);
