@@ -866,8 +866,20 @@ static std::wstring formatPlaybackTime(MFTIME value) {
 static void updatePlaybackControls() {
     if(!g_player || !g_videoLoaded) return;
     MFTIME duration=0,position=0;
-    if(SUCCEEDED(g_player->GetDuration(&duration)) && duration>0) g_videoDuration=duration;
-    if(SUCCEEDED(g_player->GetPosition(&position))) g_videoPosition=position;
+    PROPVARIANT durationValue; PropVariantInit(&durationValue);
+    if(SUCCEEDED(g_player->GetDuration(MFP_POSITIONTYPE_100NS,&durationValue))) {
+        if(durationValue.vt==VT_I8) duration=durationValue.hVal.QuadPart;
+        else if(durationValue.vt==VT_UI8) duration=(MFTIME)durationValue.uhVal.QuadPart;
+        if(duration>0) g_videoDuration=duration;
+    }
+    PropVariantClear(&durationValue);
+    PROPVARIANT positionValue; PropVariantInit(&positionValue);
+    if(SUCCEEDED(g_player->GetPosition(MFP_POSITIONTYPE_100NS,&positionValue))) {
+        if(positionValue.vt==VT_I8) position=positionValue.hVal.QuadPart;
+        else if(positionValue.vt==VT_UI8) position=(MFTIME)positionValue.uhVal.QuadPart;
+        g_videoPosition=position;
+    }
+    PropVariantClear(&positionValue);
     if(g_seek && g_videoDuration>0 && !g_userSeeking) {
         int slider=(int)max((MFTIME)0,min((MFTIME)1000,(g_videoPosition*1000)/g_videoDuration));
         SendMessageW(g_seek,TBM_SETPOS,TRUE,slider);
@@ -886,14 +898,19 @@ static void seekVideoTo(int sliderPosition) {
     MFTIME target=(g_videoDuration*sliderPosition)/1000;
     PROPVARIANT position; PropVariantInit(&position);
     position.vt=VT_I8; position.hVal.QuadPart=target;
-    HRESULT hr=g_player->SetPosition(&GUID_NULL,&position);
+    HRESULT hr=g_player->SetPosition(MFP_POSITIONTYPE_100NS,&position);
     PropVariantClear(&position);
     if(SUCCEEDED(hr)) g_videoPosition=target;
 }
 static void seekVideoRelative(int seconds) {
     if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
     MFTIME position=0;
-    if(FAILED(g_player->GetPosition(&position))) position=g_videoPosition;
+    PROPVARIANT current; PropVariantInit(&current);
+    if(SUCCEEDED(g_player->GetPosition(MFP_POSITIONTYPE_100NS,&current))) {
+        if(current.vt==VT_I8) position=current.hVal.QuadPart;
+        else if(current.vt==VT_UI8) position=(MFTIME)current.uhVal.QuadPart;
+    } else position=g_videoPosition;
+    PropVariantClear(&current);
     const MFTIME target=max((MFTIME)0,min(g_videoDuration,position+(MFTIME)seconds*10000000));
     int slider=(int)((target*1000)/g_videoDuration);
     seekVideoTo(slider);
@@ -920,7 +937,7 @@ static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
     if(!g_mfReady) { statusText(L"Media Foundation could not initialize on this PC."); return false; }
     if(!g_player) {
-        auto* callback=new(std::nothrow) PlayerCallback();
+        auto* callback=new(std::nothrow) PlayerCallback(g_playerGeneration.load());
         if(!callback) return false;
         HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
         callback->Release();
