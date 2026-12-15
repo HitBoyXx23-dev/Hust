@@ -16,6 +16,9 @@
 #include <new>
 #include <cstring>
 #include <cwctype>
+#include <atomic>
+#include <thread>
+#include <memory>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -34,11 +37,16 @@ static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
+static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
 HINSTANCE g_instance=nullptr;
+struct ScanEntry { fs::path path; bool isDirectory=false; uintmax_t size=0; bool hasSize=false; };
+struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
 fs::path g_current;
-std::vector<fs::path> g_entries, g_backHistory, g_forwardHistory;
+std::vector<ScanEntry> g_entries;
+std::vector<fs::path> g_backHistory, g_forwardHistory;
+std::atomic<uint64_t> g_scanGeneration{0};
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
 std::wstring g_searchText;
@@ -119,9 +127,9 @@ static bool loadWicImage(const fs::path& path) {
 static void showSelection() {
     LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
     if(index<0||(size_t)index>=g_entries.size()) { clearPreview(L"Select a photo or video to preview"); return; }
-    const fs::path path=g_entries[(size_t)index];
-    std::error_code ec;
-    if(fs::is_directory(path,ec)) { clearPreview(L"Folder"); return; }
+    const ScanEntry& item=g_entries[(size_t)index];
+    const fs::path path=item.path;
+    if(item.isDirectory) { clearPreview(L"Folder"); return; }
     if(imageExt(path.extension().wstring())) { loadWicImage(path); return; }
     if(videoExt(path.extension().wstring())) {
         clearPreview(L"Video selected. Double-click to play in this window.");
@@ -138,34 +146,50 @@ static void refresh(fs::path p) {
     SetWindowTextW(g_address,g_current.c_str());
     SendMessageW(g_list,LB_RESETCONTENT,0,0);
     g_entries.clear();
-    for(fs::directory_iterator it(g_current,fs::directory_options::skip_permission_denied,ec),end;
-        !ec && it!=end;it.increment(ec)) {
-        const fs::path q=it->path();
-        bool dir=it->is_directory(ec);
-        if(ec) { ec.clear(); continue; }
-        const std::wstring ext=q.extension().wstring();
-        if(!dir && g_mode==1 && !imageExt(ext)) continue;
-        if(!dir && g_mode==2 && !videoExt(ext)) continue;
-        if(!g_searchText.empty() && lower(q.filename().wstring()).find(lower(g_searchText))==std::wstring::npos) continue;
-        g_entries.push_back(q);
+    clearPreview(L"Scanning folder...");
+    const uint64_t generation=++g_scanGeneration;
+    const fs::path folder=g_current;
+    const int mode=g_mode;
+    const std::wstring query=g_searchText;
+    const HWND target=g_main;
+    statusText(L"Scanning folder...");
+    try {
+        std::thread([generation,folder,mode,query,target]() {
+            auto result=std::make_unique<ScanResult>();
+            result->generation=generation;
+            std::error_code error;
+            for(fs::directory_iterator it(folder,fs::directory_options::skip_permission_denied,error),end;
+                !error && it!=end;it.increment(error)) {
+                if(g_scanGeneration.load()!=generation) return;
+                const fs::path q=it->path();
+                std::error_code itemError;
+                const bool dir=it->is_directory(itemError);
+                if(itemError) continue;
+                const std::wstring ext=q.extension().wstring();
+                if(!dir && mode==1 && !imageExt(ext)) continue;
+                if(!dir && mode==2 && !videoExt(ext)) continue;
+                if(!query.empty() && lower(q.filename().wstring()).find(lower(query))==std::wstring::npos) continue;
+                ScanEntry entry; entry.path=q; entry.isDirectory=dir;
+                if(!dir) {
+                    std::error_code sizeError;
+                    entry.size=fs::file_size(q,sizeError);
+                    entry.hasSize=!sizeError;
+                }
+                result->entries.push_back(std::move(entry));
+                if(result->entries.size()>=100000) { result->truncated=true; break; }
+            }
+            if(g_scanGeneration.load()!=generation) return;
+            result->failed=bool(error);
+            std::sort(result->entries.begin(),result->entries.end(),[](const ScanEntry& a,const ScanEntry& b) {
+                if(a.isDirectory!=b.isDirectory) return a.isDirectory>b.isDirectory;
+                return lower(a.path.filename().wstring())<lower(b.path.filename().wstring());
+            });
+            ScanResult* completed=result.release();
+            if(!PostMessageW(target,WM_SCAN_COMPLETE,0,reinterpret_cast<LPARAM>(completed))) delete completed;
+        }).detach();
+    } catch(const std::exception&) {
+        statusText(L"Could not start background folder scan");
     }
-    std::sort(g_entries.begin(),g_entries.end(),[](const fs::path& a,const fs::path& b) {
-        std::error_code ea,eb; bool da=fs::is_directory(a,ea),db=fs::is_directory(b,eb);
-        if(da!=db) return da>db;
-        return lower(a.filename().wstring())<lower(b.filename().wstring());
-    });
-    for(const auto& q:g_entries) {
-        std::error_code e;
-        const bool dir=fs::is_directory(q,e);
-        std::wstring label=(dir?L"[Folder] ":L"")+q.filename().wstring();
-        if(!dir) {
-            auto bytes=fs::file_size(q,e);
-            if(!e) label+=L"   ("+std::to_wstring(bytes/1024)+L" KB)";
-        }
-        SendMessageW(g_list,LB_ADDSTRING,0,(LPARAM)label.c_str());
-    }
-    clearPreview(L"Select a photo or video to preview");
-    statusText(std::to_wstring(g_entries.size())+L" items");
 }
 class PlayerCallback final : public IMFPMediaPlayerCallback {
     volatile LONG refs=1;
@@ -351,7 +375,7 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
 static void openSelected() {
     LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
     if(index<0||(size_t)index>=g_entries.size()) return;
-    const fs::path path=g_entries[(size_t)index];
+    const fs::path path=g_entries[(size_t)index].path;
     std::error_code ec;
     if(fs::is_directory(path,ec)) navigateTo(path);
     else if(videoExt(path.extension().wstring())) playVideo(path);
@@ -375,7 +399,7 @@ static void copySelectedPath() {
     if(index<0||(size_t)index>=g_entries.size()) return;
     if(!OpenClipboard(g_main)) return;
     EmptyClipboard();
-    const std::wstring value=g_entries[(size_t)index].wstring();
+    const std::wstring value=g_entries[(size_t)index].path.wstring();
     HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,(value.size()+1)*sizeof(wchar_t));
     if(memory) {
         void* p=GlobalLock(memory);
@@ -437,6 +461,7 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
 static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     switch(m) {
     case WM_CREATE: {
+        g_main=w;
         HMENU bar=CreateMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
         AppendMenuW(navigation,MF_STRING,CMD_BACK,L"Back");
         AppendMenuW(navigation,MF_STRING,CMD_FORWARD,L"Forward");
@@ -464,6 +489,22 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
         if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))) refresh(home); else refresh(L"C:\\");
+        return 0;
+    }
+    case WM_SCAN_COMPLETE: {
+        std::unique_ptr<ScanResult> result(reinterpret_cast<ScanResult*>(b));
+        if(!result || result->generation!=g_scanGeneration.load()) return 0;
+        g_entries=std::move(result->entries);
+        SendMessageW(g_list,LB_RESETCONTENT,0,0);
+        for(const auto& item:g_entries) {
+            std::wstring label=(item.isDirectory?L"[Folder] ":L"")+item.path.filename().wstring();
+            if(!item.isDirectory && item.hasSize) label+=L"   ("+std::to_wstring(item.size/1024)+L" KB)";
+            SendMessageW(g_list,LB_ADDSTRING,0,(LPARAM)label.c_str());
+        }
+        std::wstring message=std::to_wstring(g_entries.size())+L" items";
+        if(result->truncated) message+=L" (first 100,000 shown)";
+        if(result->failed) message+=L" | Some entries could not be read";
+        statusText(message);
         return 0;
     }
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
@@ -504,6 +545,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
     case WM_DESTROY:
+        ++g_scanGeneration;
         if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
         PostQuitMessage(0); return 0;
     }

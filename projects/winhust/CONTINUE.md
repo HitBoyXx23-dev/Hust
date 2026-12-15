@@ -11,17 +11,19 @@ Updated: 2026-12-15
 
 ## Current Windows preview
 
-The native Win32 x64 preview has a successful CI build with startup, WIC decode, and MFPlay initialization checks. Current functionality:
+The native Win32 x64 preview has passed CI for startup, WIC BMP decoding, and MFPlay initialization. Current functionality:
 - Browse folders and drives, with Back/Forward/Up history.
-- Filename search and Photos/Videos filters.
-- File sizes and directories-first alphabetical listing.
+- Cancellable background folder enumeration, with a 100,000-item display cap.
+- Filename search, Photos/Videos filters, directories-first sorting, and file sizes.
 - WIC photo preview, fit/actual-size, wheel zoom, drag-to-pan, and clockwise rotation.
 - Media Foundation MFPlay video playback in the preview pane, subject to codecs.
 - Playback menu controls and Space/Escape shortcuts.
 - Context menu for Open, Copy path, and Recycle Bin.
 - Confirmed Recycle Bin delete and clipboard path copy.
 
-The CI test verifies main-window startup, WIC BMP decode, and MFPlay initialization. It does not test every media codec or replace interactive testing on a real desktop.
+The background scan uses generation IDs to ignore stale results when the user changes folders or filters quickly. It caps displayed entries at 100,000 to avoid unbounded list growth.
+
+CI checks main-window startup, WIC BMP decoding, and MFPlay initialization. It does not test every media codec or replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not a Hust-compiled application. The Hust compiler and Windows FFI remain insufficient for the complete native application.
 
@@ -31,8 +33,8 @@ This is a temporary C++ Win32 implementation, not a Hust-compiled application. T
 
 ## Next steps
 
-1. Confirm the Back/Forward/context-menu update builds and passes CI.
-2. Move directory enumeration and WIC decode off the UI thread with cancellation and bounded memory.
+1. Confirm background enumeration and cancellation compile and pass CI.
+2. Move WIC image decode off the UI thread with cancellation and bounded memory.
 3. Add tabs, breadcrumbs, details view, rename, copy/move progress, slideshow, and multiple media-library roots.
 4. Test real video playback and image rendering on Windows 10/11 with different codecs.
 5. Benchmark against WinRust on identical hardware and datasets.

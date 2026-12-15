@@ -4,7 +4,8 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 
 ## Current preview functionality
 
-- Browse folders and drives using the Windows filesystem, with Back/Forward/Up history.
+- Browse folders and drives using the Windows filesystem, with Back/Forward/Up history and cancellable background directory enumeration.
+- Directory scans return to the UI in batches/results without blocking the window; results are capped at 100,000 per folder to bound memory.
 - Filter the current directory to Photos or Videos.
 - Search visible filenames.
 - Show file sizes in the list.
