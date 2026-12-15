@@ -1400,6 +1400,8 @@ static void layout(HWND w,int width,int height) {
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(m==WM_LBUTTONDOWN) SetFocus(w);
     if(m==WM_KEYDOWN) {
+        if(a==VK_LEFT && (GetKeyState(VK_MENU)&0x8000)) { navigateBack(); return 0; }
+        if(a==VK_RIGHT && (GetKeyState(VK_MENU)&0x8000)) { navigateForward(); return 0; }
         if(a==VK_LEFT) { seekVideoRelative(-5); return 0; }
         if(a==VK_RIGHT) { seekVideoRelative(5); return 0; }
         if(a==VK_UP) { adjustVideoVolume(5); return 0; }
