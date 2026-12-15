@@ -15,6 +15,8 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - If a destination becomes inaccessible, navigation must report an error without changing the tab's current location or history.
 - Sort by name, type, size, and modified date in both directions.
 - Sorting preserves every selected path and the focused item, including when row indexes change.
+- When the primary selected item sorts before another selected item, focus remains on the primary item after every selected row is restored.
+- If the previously focused item is no longer selected or no longer exists, selection is preserved without focusing an unrelated row.
 - Filter a large directory without blocking input.
 - Select one item and multiple items; selection must survive harmless view refreshes.
 - If a selection becomes stale after a scan or filter update, open/rename/recycle actions must return a controlled error rather than indexing outside the item list.

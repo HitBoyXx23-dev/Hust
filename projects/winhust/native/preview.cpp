@@ -333,13 +333,19 @@ static void restoreSelectionByPath(const std::vector<fs::path>& paths,const fs::
     std::unordered_set<std::wstring> selected;
     for(const auto& path:paths) selected.insert(path.wstring());
     ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+
+    int primaryIndex=-1;
     for(size_t i=0;i<g_entries.size();++i) {
         const std::wstring path=g_entries[i].path.wstring();
         if(selected.find(path)==selected.end()) continue;
-        UINT state=LVIS_SELECTED;
-        if(!primary.empty() && path==primary.wstring()) state|=LVIS_FOCUSED;
-        ListView_SetItemState(g_list,(int)i,state,LVIS_SELECTED|LVIS_FOCUSED);
+        ListView_SetItemState(g_list,(int)i,LVIS_SELECTED,LVIS_SELECTED);
+        if(!primary.empty() && path==primary.wstring()) primaryIndex=(int)i;
     }
+
+    // Restore focus only after all selected rows have been updated. Setting
+    // LVIS_FOCUSED in the selection loop can be cleared by a later row.
+    if(primaryIndex>=0)
+        ListView_SetItemState(g_list,primaryIndex,LVIS_FOCUSED,LVIS_FOCUSED);
 }
 static HGLOBAL buildDropFilesBlock(const std::vector<fs::path>& paths) {
     if(paths.empty()) return nullptr;
@@ -2006,6 +2012,14 @@ static int runTabsSelfTest() {
     if(restoredSelection.find((fs::path(L"C:\\WinHustTest")/L"alpha.txt").wstring())==restoredSelection.end() ||
        restoredSelection.find((fs::path(L"C:\\WinHustTest")/L"gamma.txt").wstring())==restoredSelection.end()) {
         DestroyWindow(window); return 13;
+    }
+    restoreSelectionByPath(selectedBeforeSort,fs::path(L"C:\\WinHustTest")/L"missing.txt");
+    if(ListView_GetNextItem(g_list,-1,LVNI_FOCUSED)>=0 || selectedPaths().size()!=2) {
+        DestroyWindow(window); return 14;
+    }
+    restoreSelectionByPath(selectedBeforeSort,primaryBeforeSort);
+    if(ListView_GetNextItem(g_list,-1,LVNI_FOCUSED)<0) {
+        DestroyWindow(window); return 15;
     }
     ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
     ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
