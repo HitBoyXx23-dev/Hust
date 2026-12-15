@@ -43,9 +43,17 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 
 ## Current status
 
-This is the initial source and architecture scaffold. It is **not yet a working Windows executable**.
+A working **Windows x64 preview executable** is now produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The preview currently includes:
 
-The current Hust repository contains a bootstrap interpreter and a source-level compiler pipeline that is not yet self-hosting. The interpreter cannot run this GUI application, and the full native compiler, Win32 FFI, WIC bridge, and Media Foundation bridge are not complete. Do not label a build as working until those pieces compile and the smoke tests pass.
+- Folder browsing, Back/Forward/Up navigation, filename search, Photos/Videos filters, and file sizes.
+- Cancellable background folder enumeration.
+- Asynchronous WIC image preview, EXIF orientation handling, zoom, pan, rotation, and slideshow.
+- Media Foundation MFPlay video playback in the preview pane, subject to codecs installed on Windows.
+- Recycle Bin deletion with confirmation, copy-path, and context-menu actions.
+
+CI verifies that the executable builds, opens a window, decodes a generated BMP synchronously and asynchronously through WIC, and initializes MFPlay. It does not yet verify every codec or end-to-end video playback on a physical Windows desktop.
+
+**Important:** the current preview is a temporary C++ Win32 bridge, not yet compiled from Hust. The Hust source architecture is being built alongside it, but the bootstrap interpreter and current source-level compiler pipeline cannot yet compile this GUI application. Native Hust compiler/FFI support is still a separate milestone. Do not describe the current preview as the finished Hust edition.
 
 The current Hust license permits programs written in Hust but prohibits modifying or redistributing a modified Hust toolchain. This project therefore keeps application code separate and does not patch the Hust compiler/runtime. Any future toolchain changes need a license update or separate written authorization from the Hust copyright holder.
 
