@@ -1586,15 +1586,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
                 if(cached!=g_thumbnailCache.end()) {
                     const int removed=cached->second.imageIndex;
                     if(!ImageList_Remove(g_thumbnailList,removed)) {
-                        ImageList_RemoveAll(g_thumbnailList);
-                        g_thumbnailCache.clear();
-                        g_thumbnailLru.clear();
-                    } else {
-                        g_thumbnailCache.erase(cached);
-                        g_thumbnailLru.pop_back();
-                        for(auto& entry:g_thumbnailCache)
-                            if(entry.second.imageIndex>removed) --entry.second.imageIndex;
+                        if(result->bitmap) DeleteObject(result->bitmap);
+                        result->bitmap=nullptr;
+                        g_thumbnailFailed.insert(key);
+                        return 0;
                     }
+                    g_thumbnailCache.erase(cached);
+                    g_thumbnailLru.pop_back();
+                    for(auto& entry:g_thumbnailCache)
+                        if(entry.second.imageIndex>removed) --entry.second.imageIndex;
                 }
             }
             const int index=ImageList_Add(g_thumbnailList,result->bitmap,nullptr);
@@ -1602,7 +1602,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             result->bitmap=nullptr;
             if(index>=0) {
                 g_thumbnailLru.push_front(key);
-                g_thumbnailCache[key]=ThumbnailCacheEntry{index,g_thumbnailLru.begin()};
+                ThumbnailCacheEntry entry; entry.imageIndex=index; entry.lru=g_thumbnailLru.begin();
+                g_thumbnailCache[key]=entry;
             } else g_thumbnailFailed.insert(key);
         } else {
             if(result->bitmap) DeleteObject(result->bitmap);
