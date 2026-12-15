@@ -16,7 +16,7 @@ The native Win32 x64 preview has passed CI for startup, WIC BMP decoding, and MF
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - Filename search, Photos/Videos filters, directories-first sorting, and file sizes.
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
-- Photo fit/actual-size, wheel zoom, drag-to-pan, and clockwise rotation.
+- Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise rotation, and slideshow.
 - Media Foundation MFPlay video playback in the preview pane, subject to codecs.
 - Playback menu controls and Space/Escape shortcuts.
 - Context menu for Open, Copy path, and Recycle Bin.
@@ -24,7 +24,7 @@ The native Win32 x64 preview has passed CI for startup, WIC BMP decoding, and MF
 
 Folder enumeration and image decoding run off the UI thread. Generation IDs cancel obsolete work when the user navigates or selects another image. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
-CI checks main-window startup, WIC BMP decoding, and MFPlay initialization. It does not test every EXIF orientation or media codec and does not replace interactive testing on a real desktop.
+CI checks main-window startup, synchronous WIC BMP decode, asynchronous WIC BMP decode, and MFPlay initialization. It does not test every EXIF orientation or media codec and does not replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not a Hust-compiled application. The Hust compiler and Windows FFI remain insufficient for the complete native application.
 
@@ -34,8 +34,8 @@ This is a temporary C++ Win32 implementation, not a Hust-compiled application. T
 
 ## Next steps
 
-1. Add EXIF-oriented image fixtures to CI and verify all eight orientation values.
-2. Add slideshow and thumbnail caching.
+1. Confirm the slideshow and async WIC self-test pass CI.
+2. Add EXIF-oriented fixtures and thumbnail caching.
 3. Add tabs, breadcrumbs, details view, rename, and copy/move progress.
 4. Test real video playback and image rendering on Windows 10/11 with different codecs.
 5. Benchmark against WinRust on identical hardware and datasets.

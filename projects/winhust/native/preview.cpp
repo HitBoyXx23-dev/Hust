@@ -35,7 +35,8 @@ static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
 static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
 static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)); }
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
-static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322;
+static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
+static constexpr UINT_PTR TIMER_SLIDESHOW=77;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
@@ -59,7 +60,7 @@ std::wstring g_previewText=L"Select a photo or video to preview";
 IMFPMediaPlayer* g_player=nullptr;
 bool g_comReady=false, g_mfReady=false, g_videoPlaying=false, g_videoLoaded=false;
 double g_zoom=1.0, g_panX=0.0, g_panY=0.0;
-bool g_dragging=false;
+bool g_dragging=false, g_slideshow=false, g_imageLoading=false;
 POINT g_dragPoint{};
 
 static std::wstring lower(std::wstring s) {
@@ -82,8 +83,10 @@ static void stopPlayer() {
     if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
     g_videoPlaying=false; g_videoLoaded=false;
 }
+static void stopSlideshow();
 static void clearPreview(const std::wstring& text) {
     ++g_imageGeneration;
+    g_imageLoading=false;
     stopPlayer();
     g_pixels.clear(); g_imageWidth=0; g_imageHeight=0; g_previewText=text;
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
@@ -165,6 +168,7 @@ static bool loadWicImage(const fs::path& path) {
 }
 static void loadWicImageAsync(const fs::path& path) {
     clearPreview(L"Loading image...");
+    g_imageLoading=true;
     const uint64_t generation=++g_imageGeneration;
     const HWND target=g_main;
     try {
@@ -201,6 +205,7 @@ static void showSelection() {
     clearPreview(path.filename().wstring()+L"\nDouble-click to open");
 }
 static void refresh(fs::path p) {
+    stopSlideshow();
     std::error_code ec;
     if(!fs::is_directory(p,ec)) { statusText(L"Folder unavailable or access denied"); return; }
     g_current=fs::weakly_canonical(p,ec);
@@ -282,6 +287,38 @@ static int runWicSelfTest(const fs::path& path) {
     if(!loadWicImage(path)) return 1;
     return (g_imageWidth>0 && g_imageHeight>0 && !g_pixels.empty()) ? 0 : 2;
 }
+static LRESULT CALLBACK asyncWicTestProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_IMAGE_COMPLETE) {
+        std::unique_ptr<ImageResult> result(reinterpret_cast<ImageResult*>(b));
+        int exitCode=(!result || result->generation!=g_imageGeneration.load() ||
+                      FAILED(result->hr) || result->width!=32 || result->height!=24) ? 1 : 0;
+        KillTimer(w,1);
+        DestroyWindow(w);
+        PostQuitMessage(exitCode);
+        return 0;
+    }
+    if(m==WM_TIMER && a==1) {
+        KillTimer(w,1);
+        DestroyWindow(w);
+        PostQuitMessage(3);
+        return 0;
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+static int runWicAsyncSelfTest(const fs::path& path) {
+    WNDCLASSW wc{}; wc.hInstance=g_instance; wc.lpfnWndProc=asyncWicTestProc;
+    wc.lpszClassName=L"WinHustWicAsyncSelfTest";
+    RegisterClassW(&wc);
+    HWND test=CreateWindowW(wc.lpszClassName,L"",WS_POPUP,0,0,16,16,nullptr,nullptr,g_instance,nullptr);
+    if(!test) return 4;
+    g_main=test;
+    SetTimer(test,1,10000,nullptr);
+    loadWicImageAsync(path);
+    MSG msg{};
+    while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    g_main=nullptr;
+    return (int)msg.wParam;
+}
 static int runMfSelfTest() {
     HRESULT startup=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     if(FAILED(startup)) return 1;
@@ -356,6 +393,45 @@ static void rotateImageClockwise() {
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     InvalidateRect(g_preview,nullptr,TRUE);
     statusText(L"Rotated photo 90 degrees clockwise");
+}
+static void stopSlideshow() {
+    if(g_main) KillTimer(g_main,TIMER_SLIDESHOW);
+    g_slideshow=false;
+}
+static void slideshowTick() {
+    if(!g_slideshow || g_imageLoading || g_entries.empty()) return;
+    LRESULT selected=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    const int count=(int)g_entries.size();
+    const int start=selected<0?-1:(int)selected;
+    for(int step=1;step<=count;step++) {
+        const int index=(start+step+count)%count;
+        const ScanEntry& item=g_entries[(size_t)index];
+        if(!item.isDirectory && imageExt(item.path.extension().wstring())) {
+            SendMessageW(g_list,LB_SETCURSEL,index,0);
+            showSelection();
+            statusText(L"Slideshow | "+item.path.filename().wstring());
+            return;
+        }
+    }
+    stopSlideshow();
+    statusText(L"No photos available for slideshow");
+}
+static void startSlideshow() {
+    if(g_mode!=1 || g_entries.empty()) {
+        statusText(L"Switch to Photos and open a folder containing images first");
+        return;
+    }
+    if(!SetTimer(g_main,TIMER_SLIDESHOW,4000,nullptr)) {
+        statusText(L"Could not start slideshow timer");
+        return;
+    }
+    g_slideshow=true;
+    statusText(L"Slideshow started | 4 second interval");
+    if(SendMessageW(g_list,LB_GETCURSEL,0,0)<0) slideshowTick();
+}
+static void toggleSlideshow() {
+    if(g_slideshow) { stopSlideshow(); statusText(L"Slideshow stopped"); }
+    else startSlideshow();
 }
 static void toggleVideoPlayback() {
     if(!g_player) { statusText(L"Open a video first"); return; }
@@ -534,6 +610,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_STRING,CMD_FIT,L"Fit to window\t0");
         AppendMenuW(view,MF_STRING,CMD_ACTUAL,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,CMD_ROTATE,L"Rotate clockwise\tR");
+        AppendMenuW(view,MF_STRING,CMD_SLIDESHOW,L"Start / Stop slideshow\tF5");
         AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
         AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)view,L"View");
@@ -557,10 +634,12 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         std::unique_ptr<ImageResult> result(reinterpret_cast<ImageResult*>(b));
         if(!result || result->generation!=g_imageGeneration.load()) return 0;
         if(FAILED(result->hr)) {
+            g_imageLoading=false;
             clearPreview(L"Could not decode this image. It may need a Windows codec.");
             statusText(L"Image preview failed. Double-click to open with another app.");
             return 0;
         }
+        g_imageLoading=false;
         g_pixels=std::move(result->pixels);
         g_imageWidth=result->width; g_imageHeight=result->height;
         g_zoom=1.0; g_panX=0.0; g_panY=0.0;
@@ -585,6 +664,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         statusText(message);
         return 0;
     }
+    case WM_TIMER:
+        if(a==TIMER_SLIDESHOW) { slideshowTick(); return 0; }
+        break;
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
     case WM_COMMAND: {
         int id=LOWORD(a), code=HIWORD(a);
@@ -593,6 +675,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_FIT) fitImage();
         else if(id==CMD_ACTUAL) actualImageSize();
         else if(id==CMD_ROTATE) rotateImageClockwise();
+        else if(id==CMD_SLIDESHOW) toggleSlideshow();
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
         else if(id==CMD_BACK) navigateBack();
@@ -617,12 +700,14 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(a=='-' || a==VK_SUBTRACT) { zoomBy(0.8); return 0; }
         if(a=='0') { fitImage(); return 0; }
         if(a=='1') { actualImageSize(); return 0; }
+        if(a==VK_F5) { toggleSlideshow(); return 0; }
         break;
     case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
         HDC dc=(HDC)a; SetTextColor(dc,RGB(238,238,238)); SetBkColor(dc,RGB(24,24,24));
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
     case WM_DESTROY:
+        stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
         if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
         PostQuitMessage(0); return 0;
@@ -637,6 +722,12 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-test")==0) {
         int result=runWicSelfTest(fs::path(argv[2]));
+        LocalFree(argv);
+        if(g_comReady) CoUninitialize();
+        return result;
+    }
+    if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-async-test")==0) {
+        int result=runWicAsyncSelfTest(fs::path(argv[2]));
         LocalFree(argv);
         if(g_comReady) CoUninitialize();
         return result;
