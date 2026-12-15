@@ -189,8 +189,16 @@ fn set_layout(state: mut ref ExplorerState, layout: ExplorerLayout)
     native.winhust.window.invalidate_active()
 end
 
-fn activate_selected(state: ref ExplorerState) -> result<void, string>
+fn get_selected_index(state: ref ExplorerState) -> result<int, string>
     index = state.selected_index?
+    if index < 0 or index >= state.entries.length
+        return error("The selected item is no longer available")
+    end
+    return ok(index)
+end
+
+fn activate_selected(state: ref ExplorerState) -> result<void, string>
+    index = get_selected_index(state)?
     entry = state.entries[index]
 
     if entry.is_directory
@@ -201,7 +209,7 @@ fn activate_selected(state: ref ExplorerState) -> result<void, string>
 end
 
 fn open_selected_in_photos(state: ref ExplorerState) -> result<void, string>
-    index = state.selected_index?
+    index = get_selected_index(state)?
     entry = state.entries[index]
 
     if entry.is_directory or not native.winhust.media.is_image_path(entry.path)
@@ -212,7 +220,7 @@ fn open_selected_in_photos(state: ref ExplorerState) -> result<void, string>
 end
 
 fn open_selected_in_videos(state: ref ExplorerState) -> result<void, string>
-    index = state.selected_index?
+    index = get_selected_index(state)?
     entry = state.entries[index]
 
     if entry.is_directory or not native.winhust.media.is_video_path(entry.path)
@@ -224,7 +232,7 @@ end
 
 fn recycle_selected(state: mut ref ExplorerState) -> result<void, string>
     if state.selected_paths.length == 0
-        index = state.selected_index?
+        index = get_selected_index(state)?
         state.selected_paths.push(state.entries[index].path)
     end
 
@@ -255,7 +263,7 @@ fn move_selected(state: mut ref ExplorerState, destination: string) -> result<vo
 end
 
 fn rename_selected(state: mut ref ExplorerState, new_name: string) -> result<void, string>
-    index = state.selected_index?
+    index = get_selected_index(state)?
     entry = state.entries[index]
     native.winhust.fs.rename(entry.path, new_name)?
     return refresh(state)

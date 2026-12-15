@@ -16,6 +16,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Sort by name, type, size, and modified date in both directions.
 - Filter a large directory without blocking input.
 - Select one item and multiple items; selection must survive harmless view refreshes.
+- If a selection becomes stale after a scan or filter update, open/rename/recycle actions must return a controlled error rather than indexing outside the item list.
 - Copy, move, rename, create folder, and cancel an in-progress file operation.
 - Resolve name collisions without silently overwriting data.
 - Delete to the Recycle Bin and restore the item.
