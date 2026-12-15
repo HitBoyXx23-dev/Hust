@@ -172,6 +172,10 @@ fn rotate_counterclockwise(state: mut ref PhotoState) -> result<void, string>
 end
 
 fn start_slideshow(state: mut ref PhotoState, interval_ms: u32)
+    if state.files.length < 2
+        stop_slideshow(state)
+        return
+    end
     state.slideshow_interval_ms = native.winhust.math.clamp_u32(interval_ms, 1000, 60000)
     state.is_slideshow = true
     native.winhust.window.schedule_timer("photos.slideshow", state.slideshow_interval_ms)
@@ -184,6 +188,10 @@ end
 
 fn slideshow_tick(state: mut ref PhotoState) -> result<void, string>
     if not state.is_slideshow
+        return ok()
+    end
+    if state.files.length < 2
+        stop_slideshow(state)
         return ok()
     end
     if state.index + 1 >= state.files.length

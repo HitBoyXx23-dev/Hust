@@ -6,6 +6,7 @@ fn start_scan(state: mut ref MediaLibraryState) -> result<void, string>
     state.generation = state.generation + 1
     state.all_items = list<MediaItem>()
     state.items = list<MediaItem>()
+    state.selected_path = ""
     state.is_scanning = true
     state.error_text = ""
 
@@ -74,12 +75,19 @@ end
 fn apply_query(state: mut ref MediaLibraryState) -> result<void, string>
     state.items = native.winhust.media.filter_library_items(state.all_items, state.query)
     native.winhust.media.sort_library_items(state.items, SortMode.DateAdded, false)
+    if state.selected_path != "" and not native.winhust.collections.contains_media_path(state.items, state.selected_path)
+        state.selected_path = ""
+    end
     native.winhust.window.invalidate_active()
     return ok()
 end
 
 fn select_item(state: mut ref MediaLibraryState, path: string)
-    state.selected_path = path
+    if native.winhust.collections.contains_media_path(state.items, path)
+        state.selected_path = path
+    else
+        state.selected_path = ""
+    end
     native.winhust.window.invalidate_active()
 end
 

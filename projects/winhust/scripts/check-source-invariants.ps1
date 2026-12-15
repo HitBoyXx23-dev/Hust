@@ -25,6 +25,8 @@ Assert-Contains $library 'contains_media_path(state.all_items, item.path)' 'scan
 Assert-Contains $library 'filter_library_items(state.all_items, state.query)' 'queries are reapplied to the unfiltered collection'
 Assert-Contains $library 'remove_media_path(state.all_items, path)' 'file removal updates the unfiltered collection'
 Assert-Contains $library 'upsert_media_item(state.all_items, item)' 'file updates update the unfiltered collection'
+Assert-Contains $library 'contains_media_path(state.items, state.selected_path)' 'filtered-out media cannot remain selected'
+Assert-Contains $library 'state.selected_path = ""' 'rescans and filtering clear stale media selections'
 Assert-NotContains $library 'filter_library_items(state.items, state.query)' 'query filtering must not destructively filter its own input'
 
 Assert-Contains $cache 'old.pin_count > 0' 'visible thumbnail entries cannot be replaced'
@@ -34,6 +36,8 @@ Assert-Contains $cache 'Cannot clear thumbnail cache while visible items are pin
 Assert-Contains $photos 'Photo selection is out of range' 'photo index is validated before access'
 Assert-Contains $photos 'state.image_handle = none' 'stale image handles are detached during navigation and failures'
 Assert-Contains $photos 'cancel_image_requests_before(state.generation)' 'empty gallery invalidates outstanding decode requests'
+Assert-Contains $photos 'state.files.length < 2' 'single-image galleries do not run a pointless slideshow decode loop'
+Assert-Contains $photos 'stop_slideshow(state)' 'slideshow is stopped when fewer than two photos remain'
 
 Assert-Contains $videos 'state.is_playing = true' 'successful media-ready event records playback state'
 Assert-Contains $videos 'state.position_ms = native.winhust.math.min_u64(position_ms, state.duration_ms)' 'position callbacks are duration-bounded'
