@@ -21,9 +21,9 @@ A PowerShell static source-invariant check runs in CI. It is a regression guard 
 
 ## Current Windows preview
 
-The native Win32 x64 preview is built by GitHub Actions. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49614520059
+The native Win32 x64 preview is built by GitHub Actions. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367
 
-Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49614520059/artifacts/16914503925
+Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367/artifacts/16916101962
 
 It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, hidden-item visibility, sort column/direction, selected paths, focused item, and Back/Forward history state.
