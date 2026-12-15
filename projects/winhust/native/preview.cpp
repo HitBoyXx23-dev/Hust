@@ -902,6 +902,7 @@ static bool promptText(const std::wstring& title,const std::wstring& label,
         if(got<=0) break;
         if(!IsDialogMessageW(dialog,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     }
+    if(IsWindow(dialog)) DestroyWindow(dialog);
     EnableWindow(g_main,TRUE);
     SetActiveWindow(g_main);
     if(g_list) SetFocus(g_list);
@@ -925,7 +926,7 @@ static bool createFolderNamed(const fs::path& parent,const std::wstring& name,fs
     std::error_code ec;
     if(fs::exists(created,ec)) { error=L"A file or folder with that name already exists."; return false; }
     if(!fs::create_directory(created,ec) || ec) {
-        error=L"Could not create the folder: "+ec.message().c_str();
+        error=L"Could not create the folder. Check permissions and try again.";
         return false;
     }
     return true;
@@ -937,7 +938,7 @@ static bool renamePath(const fs::path& source,const std::wstring& name,fs::path&
     std::error_code ec;
     if(fs::exists(destination,ec)) { error=L"A file or folder with that name already exists."; return false; }
     fs::rename(source,destination,ec);
-    if(ec) { error=L"Could not rename the item: "+ec.message().c_str(); return false; }
+    if(ec) { error=L"Could not rename the item. Check permissions and try again."; return false; }
     return true;
 }
 static void createNewFolder() {
