@@ -70,6 +70,7 @@ static const wchar_t* g_videoRateLabels[]={L"0.5x",L"0.75x",L"1x",L"1.25x",L"1.5
 static constexpr int g_videoRateCount=6;
 int g_videoRateIndex=2;
 bool g_videoMuted=false;
+std::wstring g_playbackError;
 HIMAGELIST g_thumbnailList=nullptr;
 bool g_thumbnailView=false;
 HINSTANCE g_instance=nullptr;
@@ -439,6 +440,7 @@ static void stopPlayer() {
     }
     g_videoPlaying=false; g_videoLoaded=false; g_userSeeking=false;
     g_videoDuration=0; g_videoPosition=0; g_videoRateIndex=2; g_videoMuted=false;
+    g_playbackError.clear();
     if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,2,0);
     setPlaybackControlsEnabled(false);
     setPlaybackControlsVisible(false);
@@ -989,7 +991,9 @@ static void updatePlaybackControls() {
     if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,g_videoRateIndex,0);
     BOOL muted=FALSE;
     if(SUCCEEDED(g_player->GetMute(&muted))) g_videoMuted=muted!=FALSE;
-    statusText(g_previewText+L" | "+formatPlaybackTime(g_videoPosition)+L" / "+formatPlaybackTime(g_videoDuration)+L" | "+g_videoRateLabels[g_videoRateIndex]+(g_videoMuted?L" | Muted":L" | Audio on"));
+    std::wstring status=g_previewText+L" | "+formatPlaybackTime(g_videoPosition)+L" / "+formatPlaybackTime(g_videoDuration)+L" | "+g_videoRateLabels[g_videoRateIndex]+(g_videoMuted?L" | Muted":L" | Audio on");
+    if(!g_playbackError.empty()) status+=L" | "+g_playbackError;
+    statusText(status);
 }
 static void toggleVideoMute() {
     if(!g_player || !g_videoLoaded) return;
@@ -997,10 +1001,11 @@ static void toggleVideoMute() {
     HRESULT hr=g_player->SetMute(nextMuted);
     if(SUCCEEDED(hr)) {
         g_videoMuted=nextMuted!=FALSE;
-        updatePlaybackControls();
+        g_playbackError.clear();
     } else {
-        statusText(L"Could not change the video mute state");
+        g_playbackError=L"Could not change the video mute state";
     }
+    updatePlaybackControls();
 }
 static void seekVideoTo(int sliderPosition) {
     if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
@@ -1010,19 +1015,22 @@ static void seekVideoTo(int sliderPosition) {
     position.vt=VT_I8; position.hVal.QuadPart=target;
     HRESULT hr=g_player->SetPosition(MFP_POSITIONTYPE_100NS,&position);
     PropVariantClear(&position);
-    if(SUCCEEDED(hr)) g_videoPosition=target;
+    if(SUCCEEDED(hr)) { g_videoPosition=target; g_playbackError.clear(); }
+    else g_playbackError=L"Could not seek to that position";
+    updatePlaybackControls();
 }
 static void setVideoRate(int index) {
     if(index<0 || index>=g_videoRateCount || !g_player || !g_videoLoaded) return;
     HRESULT hr=g_player->SetRate(g_videoRates[index]);
     if(SUCCEEDED(hr)) {
         g_videoRateIndex=index;
+        g_playbackError.clear();
         if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,index,0);
-        statusText(g_previewText+L" | playback speed "+g_videoRateLabels[index]);
     } else {
+        g_playbackError=L"This video does not support the selected playback speed";
         if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,g_videoRateIndex,0);
-        statusText(L"This video does not support the selected playback speed");
     }
+    updatePlaybackControls();
 }
 static void seekVideoRelative(int seconds) {
     if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
@@ -1040,20 +1048,28 @@ static void seekVideoRelative(int seconds) {
 static void adjustVideoVolume(int delta) {
     if(!g_player || !g_videoLoaded) return;
     float volume=1.0f;
-    if(FAILED(g_player->GetVolume(&volume))) return;
+    if(FAILED(g_player->GetVolume(&volume))) {
+        g_playbackError=L"Could not read the current volume";
+        updatePlaybackControls();
+        return;
+    }
     volume=max(0.0f,min(1.0f,volume+(float)delta/100.0f));
-    if(SUCCEEDED(g_player->SetVolume(volume)) && g_volume)
-        SendMessageW(g_volume,TBM_SETPOS,TRUE,(LPARAM)(int)(volume*100.0f));
+    if(SUCCEEDED(g_player->SetVolume(volume))) g_playbackError.clear();
+    else g_playbackError=L"Could not change the volume";
+    updatePlaybackControls();
 }
 static void toggleVideoPlayback() {
     if(!g_player || !g_videoLoaded) { statusText(L"Video is still loading or no video is open"); return; }
     HRESULT hr=g_videoPlaying?g_player->Pause():g_player->Play();
-    if(SUCCEEDED(hr)) { g_videoPlaying=!g_videoPlaying; updatePlaybackControls(); }
-    else statusText(L"Playback command failed");
+    if(SUCCEEDED(hr)) { g_videoPlaying=!g_videoPlaying; g_playbackError.clear(); }
+    else g_playbackError=L"Playback command failed";
+    updatePlaybackControls();
 }
 static void stopVideoPlayback() {
     if(!g_player || !g_videoLoaded) return;
-    if(SUCCEEDED(g_player->Stop())) { g_videoPlaying=false; updatePlaybackControls(); }
+    if(SUCCEEDED(g_player->Stop())) { g_videoPlaying=false; g_playbackError.clear(); }
+    else g_playbackError=L"Could not stop playback";
+    updatePlaybackControls();
 }
 static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
@@ -1065,7 +1081,7 @@ static bool playVideo(const fs::path& path) {
     callback->Release();
     if(FAILED(hr)) { g_player=nullptr; statusText(L"Could not create the Windows media player."); return false; }
     g_previewText=path.filename().wstring();
-    g_videoLoaded=false; g_videoPlaying=false; g_videoRateIndex=2;
+    g_videoLoaded=false; g_videoPlaying=false; g_videoRateIndex=2; g_playbackError.clear();
     if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,2,0);
     setPlaybackControlsEnabled(false);
     setPlaybackControlsVisible(true);
@@ -1840,7 +1856,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         if((HWND)b==g_volume && g_player && g_videoLoaded) {
             const int volume=(int)SendMessageW(g_volume,TBM_GETPOS,0,0);
-            g_player->SetVolume((float)volume/100.0f);
+            if(SUCCEEDED(g_player->SetVolume((float)volume/100.0f))) g_playbackError.clear();
+            else g_playbackError=L"Could not change the volume";
+            updatePlaybackControls();
             return 0;
         }
         break;
