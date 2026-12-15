@@ -12,6 +12,9 @@
 #include <filesystem>
 #include <algorithm>
 #include <cstdint>
+#include <new>
+#include <cstring>
+#include <cwctype>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -182,7 +185,7 @@ static bool playVideo(const fs::path& path) {
     if(!g_player) {
         auto* callback=new(std::nothrow) PlayerCallback();
         if(!callback) return false;
-        HRESULT hr=MFCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
+        HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
         callback->Release();
         if(FAILED(hr)) { g_player=nullptr; statusText(L"Could not create the Windows media player."); return false; }
     } else {
@@ -276,8 +279,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         const int ids[]={ID_FILES,ID_PHOTOS,ID_VIDEOS,ID_UP,ID_OPEN,ID_DELETE,ID_COPY};
         for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,(HMENU)(INT_PTR)ids[i],g_instance,nullptr);
         g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)ID_ADDRESS,g_instance,nullptr);
-        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,(HMENU)ID_GO,g_instance,nullptr);
-        g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,(HMENU)ID_SEARCH,g_instance,nullptr);
+        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,(HMENU)(INT_PTR)ID_GO,g_instance,nullptr);
+        g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,(HMENU)(INT_PTR)ID_SEARCH,g_instance,nullptr);
         g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,(HMENU)ID_LIST,g_instance,nullptr);
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
