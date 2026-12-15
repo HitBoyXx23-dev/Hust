@@ -11,37 +11,32 @@ Updated: 2026-12-15
 
 ## Current Windows preview
 
-A native Win32 x64 preview builds and passes its CI checks:
-- Folder navigation, filename search, file sizes, and Photos/Videos filters.
-- WIC image preview inside the application.
-- Image fit, actual-size scaling, mouse-wheel zoom, drag-to-pan, and clockwise rotation.
-- Media Foundation MFPlay video playback inside the preview pane, subject to installed codecs.
-- Playback menu and Space/Escape play/pause/stop shortcuts.
-- Recycle Bin deletion with confirmation.
-- Copy selected path to clipboard.
-- Default-app opening for other file types.
+The native Win32 x64 preview has a successful CI build with startup, WIC decode, and MFPlay initialization checks. Current functionality:
+- Browse folders and drives, with Back/Forward/Up history.
+- Filename search and Photos/Videos filters.
+- File sizes and directories-first alphabetical listing.
+- WIC photo preview, fit/actual-size, wheel zoom, drag-to-pan, and clockwise rotation.
+- Media Foundation MFPlay video playback in the preview pane, subject to codecs.
+- Playback menu controls and Space/Escape shortcuts.
+- Context menu for Open, Copy path, and Recycle Bin.
+- Confirmed Recycle Bin delete and clipboard path copy.
 
-CI checks:
-1. Launch the main GUI and verify a main window exists.
-2. Generate a BMP fixture and verify WIC can decode it.
-3. Initialize MFPlay using a hidden window.
+The CI test verifies main-window startup, WIC BMP decode, and MFPlay initialization. It does not test every media codec or replace interactive testing on a real desktop.
 
-These checks prove the preview builds and the core Windows APIs initialize. They do not prove playback for every media codec or replace real desktop testing.
+This is a temporary C++ Win32 implementation, not a Hust-compiled application. The Hust compiler and Windows FFI remain insufficient for the complete native application.
 
-The preview remains a temporary C++ Win32 implementation, not a Hust-compiled application. The Hust compiler and Windows FFI are not yet sufficient for the full application.
+## Build
 
-## Build workflow
-
-`.github/workflows/winhust-preview.yml` locates Visual Studio with vswhere, initializes the x64 toolchain, builds `dist/WinHust.exe`, runs the three smoke checks, and uploads `WinHust-Windows-x64-preview`.
+`.github/workflows/winhust-preview.yml` locates Visual Studio, builds `dist/WinHust.exe`, runs startup/WIC/MFPlay smoke checks, and uploads `WinHust-Windows-x64-preview`.
 
 ## Next steps
 
-1. Run CI after each source update and fix all compile/test regressions.
-2. Test actual video playback and image rendering in a real Windows desktop session.
-3. Move directory enumeration and image decode off the UI thread with cancellation and bounded memory.
-4. Add tabs, breadcrumbs, details view, rename, copy/move progress, slideshow, and multiple media-library roots.
-5. Benchmark against WinRust using identical datasets and machine conditions.
-6. Port tested application behavior to Hust when the compiler supports the required Win32 ABI and native interfaces.
+1. Confirm the Back/Forward/context-menu update builds and passes CI.
+2. Move directory enumeration and WIC decode off the UI thread with cancellation and bounded memory.
+3. Add tabs, breadcrumbs, details view, rename, copy/move progress, slideshow, and multiple media-library roots.
+4. Test real video playback and image rendering on Windows 10/11 with different codecs.
+5. Benchmark against WinRust on identical hardware and datasets.
+6. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
 
 ## Safety
 

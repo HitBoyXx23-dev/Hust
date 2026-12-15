@@ -4,7 +4,7 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 
 ## Current preview functionality
 
-- Browse folders and drives using the Windows filesystem.
+- Browse folders and drives using the Windows filesystem, with Back/Forward/Up history.
 - Filter the current directory to Photos or Videos.
 - Search visible filenames.
 - Show file sizes in the list.
@@ -13,6 +13,7 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 - Open unsupported files using the Windows default application.
 - Move selected files/folders to the Recycle Bin after confirmation.
 - Copy the selected full path to the clipboard.
+- Right-click list items for Open, Copy path, and Recycle Bin actions.
 - Dark basic interface; normal Windows shell is not modified.
 
 ## Build and download

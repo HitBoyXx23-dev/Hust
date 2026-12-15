@@ -32,12 +32,14 @@ static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
 static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
 static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)); }
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
+static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
 HINSTANCE g_instance=nullptr;
 fs::path g_current;
-std::vector<fs::path> g_entries;
+std::vector<fs::path> g_entries, g_backHistory, g_forwardHistory;
+WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
 std::wstring g_searchText;
 std::vector<BYTE> g_pixels;
@@ -303,12 +305,55 @@ static bool playVideo(const fs::path& path) {
     InvalidateRect(g_preview,nullptr,TRUE);
     return true;
 }
+static void navigateTo(const fs::path& requested) {
+    std::error_code ec;
+    fs::path target=fs::weakly_canonical(requested,ec);
+    if(ec) target=requested;
+    if(!g_current.empty() && target!=g_current) {
+        g_backHistory.push_back(g_current);
+        if(g_backHistory.size()>128) g_backHistory.erase(g_backHistory.begin());
+        g_forwardHistory.clear();
+    }
+    refresh(target);
+}
+static void navigateBack() {
+    if(g_backHistory.empty()) { statusText(L"No previous folder"); return; }
+    g_forwardHistory.push_back(g_current);
+    fs::path target=g_backHistory.back(); g_backHistory.pop_back();
+    refresh(target);
+}
+static void navigateForward() {
+    if(g_forwardHistory.empty()) { statusText(L"No next folder"); return; }
+    g_backHistory.push_back(g_current);
+    fs::path target=g_forwardHistory.back(); g_forwardHistory.pop_back();
+    refresh(target);
+}
+static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_CONTEXTMENU) {
+        POINT pt{getX(b),getY(b)};
+        if(pt.x==-1 && pt.y==-1) GetCursorPos(&pt);
+        POINT local=pt; ScreenToClient(w,&local);
+        LRESULT hit=SendMessageW(w,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));
+        if(HIWORD(hit)==0) {
+            SendMessageW(w,LB_SETCURSEL,LOWORD(hit),0);
+            showSelection();
+        }
+        HMENU menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,ID_OPEN,L"Open");
+        AppendMenuW(menu,MF_STRING,ID_COPY,L"Copy path");
+        AppendMenuW(menu,MF_STRING,ID_DELETE,L"Move to Recycle Bin");
+        TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_LEFTALIGN,pt.x,pt.y,0,g_main,nullptr);
+        DestroyMenu(menu);
+        return 0;
+    }
+    return g_oldListProc?CallWindowProcW(g_oldListProc,w,m,a,b):DefWindowProcW(w,m,a,b);
+}
 static void openSelected() {
     LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
     if(index<0||(size_t)index>=g_entries.size()) return;
     const fs::path path=g_entries[(size_t)index];
     std::error_code ec;
-    if(fs::is_directory(path,ec)) refresh(path);
+    if(fs::is_directory(path,ec)) navigateTo(path);
     else if(videoExt(path.extension().wstring())) playVideo(path);
     else ShellExecuteW(g_main,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
 }
@@ -392,7 +437,11 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
 static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     switch(m) {
     case WM_CREATE: {
-        HMENU bar=CreateMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu();
+        HMENU bar=CreateMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
+        AppendMenuW(navigation,MF_STRING,CMD_BACK,L"Back");
+        AppendMenuW(navigation,MF_STRING,CMD_FORWARD,L"Forward");
+        AppendMenuW(navigation,MF_STRING,CMD_NAV_UP,L"Up");
+        AppendMenuW(bar,MF_POPUP,(UINT_PTR)navigation,L"Navigate");
         AppendMenuW(view,MF_STRING,CMD_ZOOM_IN,L"Zoom in\t+");
         AppendMenuW(view,MF_STRING,CMD_ZOOM_OUT,L"Zoom out\t-");
         AppendMenuW(view,MF_STRING,CMD_FIT,L"Fit to window\t0");
@@ -410,6 +459,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,controlId(ID_GO),g_instance,nullptr);
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
         g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
+        g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
@@ -426,9 +476,12 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_ROTATE) rotateImageClockwise();
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
+        else if(id==CMD_BACK) navigateBack();
+        else if(id==CMD_FORWARD) navigateForward();
+        else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
-        else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) refresh(p); }
-        else if(id==ID_GO) { int n=GetWindowTextLengthW(g_address); std::wstring p((size_t)n+1,L'\0'); GetWindowTextW(g_address,p.data(),n+1); p.resize(n); refresh(p); }
+        else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
+        else if(id==ID_GO) { int n=GetWindowTextLengthW(g_address); std::wstring p((size_t)n+1,L'\0'); GetWindowTextW(g_address,p.data(),n+1); p.resize(n); navigateTo(p); }
         else if(id==ID_OPEN) openSelected();
         else if(id==ID_DELETE) recycleSelected();
         else if(id==ID_COPY) copySelectedPath();
