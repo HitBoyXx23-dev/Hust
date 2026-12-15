@@ -21,6 +21,7 @@
 #include <thread>
 #include <memory>
 #include <cwchar>
+#include <utility>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -34,6 +35,7 @@ namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_NEW_TAB=108, ID_CLOSE_TAB=109;
+static constexpr int ID_BREADCRUMB_BASE=600;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
 static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
@@ -64,6 +66,10 @@ fs::path g_current;
 std::vector<ScanEntry> g_entries;
 std::vector<fs::path> g_backHistory, g_forwardHistory;
 std::vector<TabState> g_tabs;
+std::vector<HWND> g_breadcrumbButtons;
+std::vector<fs::path> g_breadcrumbPaths;
+std::vector<std::wstring> g_breadcrumbLabels;
+fs::path g_breadcrumbFor;
 int g_activeTab=0;
 bool g_restoringTab=false;
 std::atomic<uint64_t> g_scanGeneration{0};
@@ -138,6 +144,68 @@ static void sortEntries(std::vector<ScanEntry>& entries,int column,bool ascendin
 }
 static int selectedIndex() {
     return g_list?ListView_GetNextItem(g_list,-1,LVNI_SELECTED):-1;
+}
+static void layoutBreadcrumbs(int width) {
+    int x=10;
+    const int right=max(60,width-10);
+    for(size_t i=0;i<g_breadcrumbButtons.size();++i) {
+        HWND button=g_breadcrumbButtons[i];
+        if(!IsWindow(button)) continue;
+        int desired=max(48,min(160,24+(int)g_breadcrumbLabels[i].size()*8));
+        int remaining=right-x;
+        if(remaining<48) { ShowWindow(button,SW_HIDE); continue; }
+        int actual=min(desired,remaining);
+        MoveWindow(button,x,82,actual,26,TRUE);
+        ShowWindow(button,SW_SHOW);
+        x+=actual+4;
+    }
+}
+static void updateBreadcrumbs() {
+    if(!g_main || g_current.empty() || g_current==g_breadcrumbFor) return;
+    for(HWND button:g_breadcrumbButtons) if(IsWindow(button)) DestroyWindow(button);
+    g_breadcrumbButtons.clear();
+    g_breadcrumbPaths.clear();
+    g_breadcrumbLabels.clear();
+    std::vector<std::pair<std::wstring,fs::path>> all;
+    const fs::path root=g_current.root_path();
+    fs::path accumulated=root;
+    if(!root.empty()) {
+        std::wstring rootLabel=g_current.root_name().wstring();
+        if(rootLabel.empty()) rootLabel=root.wstring();
+        all.push_back({rootLabel,root});
+    }
+    for(const auto& part:g_current.relative_path()) {
+        if(part.empty() || part==L".") continue;
+        accumulated/=part;
+        all.push_back({part.wstring(),accumulated});
+    }
+    if(all.empty()) all.push_back({g_current.wstring(),g_current});
+    std::vector<std::pair<std::wstring,fs::path>> visible;
+    if(all.size()>6) {
+        visible.push_back(all.front());
+        visible.push_back({L"...",all[all.size()-5].second});
+        for(size_t i=all.size()-4;i<all.size();++i) visible.push_back(all[i]);
+    } else visible=all;
+    for(size_t i=0;i<visible.size();++i) {
+        g_breadcrumbLabels.push_back(visible[i].first);
+        g_breadcrumbPaths.push_back(visible[i].second);
+        HWND button=CreateWindowW(L"BUTTON",visible[i].first.c_str(),WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,
+                                  10,82,80,26,g_main,controlId(ID_BREADCRUMB_BASE+(int)i),g_instance,nullptr);
+        g_breadcrumbButtons.push_back(button);
+    }
+    g_breadcrumbFor=g_current;
+    RECT rc{}; GetClientRect(g_main,&rc);
+    layoutBreadcrumbs(rc.right-rc.left);
+}
+static std::vector<fs::path> selectedPaths() {
+    std::vector<fs::path> paths;
+    if(!g_list) return paths;
+    for(int index=ListView_GetNextItem(g_list,-1,LVNI_SELECTED);
+        index>=0;
+        index=ListView_GetNextItem(g_list,index,LVNI_SELECTED)) {
+        if((size_t)index<g_entries.size()) paths.push_back(g_entries[(size_t)index].path);
+    }
+    return paths;
 }
 static void updateTabLabel() {
     if(!g_tabsControl || g_activeTab<0 || (size_t)g_activeTab>=g_tabs.size()) return;
@@ -285,6 +353,9 @@ static void refresh(fs::path p) {
         tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText;
         tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
         updateTabLabel();
+    }
+    updateBreadcrumbs();
+    if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
     }
     SetWindowTextW(g_address,g_current.c_str());
     ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
@@ -714,41 +785,54 @@ static void openSelected() {
     else ShellExecuteW(g_main,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
 }
 static void recycleSelected() {
-    LRESULT index=selectedIndex();
-    if(index<0||(size_t)index>=g_entries.size()) return;
-    const fs::path path=g_entries[(size_t)index].path;
-    std::wstring prompt=L"Move this item to the Recycle Bin?\n\n"+path.filename().wstring();
+    const auto paths=selectedPaths();
+    if(paths.empty()) return;
+    std::wstring prompt=L"Move "+std::to_wstring(paths.size())+L" selected item(s) to the Recycle Bin?";
+    if(paths.size()==1) prompt+=L"\n\n"+paths.front().filename().wstring();
+    else {
+        prompt+=L"\n\n";
+        for(size_t i=0;i<min((size_t)4,paths.size());++i) prompt+=paths[i].filename().wstring()+L"\n";
+        if(paths.size()>4) prompt+=L"...";
+    }
     if(MessageBoxW(g_main,prompt.c_str(),L"WinHust",MB_YESNO|MB_ICONWARNING)!=IDYES) return;
-    std::wstring from=path.wstring(); from.push_back(L'\0'); from.push_back(L'\0');
+    std::wstring from;
+    for(const auto& path:paths) { from+=path.wstring(); from.push_back(L'\0'); }
+    from.push_back(L'\0');
     SHFILEOPSTRUCTW op{}; op.hwnd=g_main; op.wFunc=FO_DELETE; op.pFrom=from.c_str();
     op.fFlags=FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_NOERRORUI|FOF_SILENT;
     int result=SHFileOperationW(&op);
     if(result!=0||op.fAnyOperationsAborted) statusText(L"Delete failed or was cancelled.");
-    else refresh(g_current);
+    else { statusText(std::to_wstring(paths.size())+L" item(s) moved to Recycle Bin"); refresh(g_current); }
 }
 static void copySelectedPath() {
-    LRESULT index=selectedIndex();
-    if(index<0||(size_t)index>=g_entries.size()) return;
-    if(!OpenClipboard(g_main)) return;
-    EmptyClipboard();
-    const std::wstring value=g_entries[(size_t)index].path.wstring();
-    HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,(value.size()+1)*sizeof(wchar_t));
-    if(memory) {
-        void* p=GlobalLock(memory);
-        if(p) { memcpy(p,value.c_str(),(value.size()+1)*sizeof(wchar_t)); GlobalUnlock(memory); SetClipboardData(CF_UNICODETEXT,memory); }
-        else GlobalFree(memory);
+    const auto paths=selectedPaths();
+    if(paths.empty()) return;
+    std::wstring value;
+    for(size_t i=0;i<paths.size();++i) {
+        if(i) value+=L"\r\n";
+        value+=paths[i].wstring();
     }
+    HGLOBAL memory=GlobalAlloc(GMEM_MOVEABLE,(value.size()+1)*sizeof(wchar_t));
+    if(!memory) { statusText(L"Could not allocate clipboard memory"); return; }
+    void* data=GlobalLock(memory);
+    if(!data) { GlobalFree(memory); statusText(L"Could not lock clipboard memory"); return; }
+    memcpy(data,value.c_str(),(value.size()+1)*sizeof(wchar_t));
+    GlobalUnlock(memory);
+    if(!OpenClipboard(g_main)) { GlobalFree(memory); statusText(L"Could not open clipboard"); return; }
+    const bool copied=EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,memory)!=nullptr;
     CloseClipboard();
-    statusText(L"Path copied to clipboard");
+    if(!copied) { GlobalFree(memory); statusText(L"Could not copy selected paths"); return; }
+    statusText(std::to_wstring(paths.size())+L" path(s) copied to clipboard");
 }
 static void layout(HWND w,int width,int height) {
     MoveWindow(g_tabsControl,10,50,max(160,width-150),28,TRUE);
     MoveWindow(GetDlgItem(w,ID_NEW_TAB),max(170,width-132),50,55,28,TRUE);
     MoveWindow(GetDlgItem(w,ID_CLOSE_TAB),width-70,50,60,28,TRUE);
-    MoveWindow(g_address,10,82,max(100,width-210),28,TRUE);
-    MoveWindow(GetDlgItem(w,ID_GO),width-190,82,180,28,TRUE);
+    layoutBreadcrumbs(width);
+    MoveWindow(g_address,10,114,max(100,width-210),28,TRUE);
+    MoveWindow(GetDlgItem(w,ID_GO),width-190,114,180,28,TRUE);
     MoveWindow(g_search,width-300,10,290,28,TRUE);
-    int bodyTop=120, bodyHeight=max(80,height-158), listWidth=max(220,width*42/100);
+    int bodyTop=152, bodyHeight=max(80,height-190), listWidth=max(220,width*42/100);
     MoveWindow(g_list,10,bodyTop,listWidth,bodyHeight,TRUE);
     ListView_SetColumnWidth(g_list,0,max(120,listWidth*42/100));
     ListView_SetColumnWidth(g_list,1,max(70,listWidth*20/100));
@@ -827,10 +911,10 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_tabsControl=CreateWindowExW(0,WC_TABCONTROLW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|TCS_TABS|TCS_SINGLELINE,10,50,800,28,w,nullptr,g_instance,nullptr);
         CreateWindowW(L"BUTTON",L"+",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,820,50,55,28,w,controlId(ID_NEW_TAB),g_instance,nullptr);
         CreateWindowW(L"BUTTON",L"Close",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,880,50,60,28,w,controlId(ID_CLOSE_TAB),g_instance,nullptr);
-        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,82,700,28,w,controlId(ID_ADDRESS),g_instance,nullptr);
-        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,82,180,28,w,controlId(ID_GO),g_instance,nullptr);
+        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,114,700,28,w,controlId(ID_ADDRESS),g_instance,nullptr);
+        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,114,180,28,w,controlId(ID_GO),g_instance,nullptr);
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
-        g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
+        g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SHOWSELALWAYS,10,152,380,450,w,controlId(ID_LIST),g_instance,nullptr);
         ListView_SetExtendedListViewStyle(g_list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP|LVS_EX_HEADERDRAGDROP);
         ListView_SetBkColor(g_list,RGB(24,24,24));
         ListView_SetTextBkColor(g_list,RGB(24,24,24));
@@ -843,7 +927,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             ListView_InsertColumn(g_list,i,&column);
         }
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
-        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
+        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,152,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
         fs::path initial=SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))?fs::path(home):fs::path(L"C:\\");
@@ -965,6 +1049,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_FORWARD) navigateForward();
         else if(id==CMD_NEW_TAB||id==ID_NEW_TAB) createTab();
         else if(id==CMD_CLOSE_TAB||id==ID_CLOSE_TAB) closeTab();
+        else if(id>=ID_BREADCRUMB_BASE && (size_t)(id-ID_BREADCRUMB_BASE)<g_breadcrumbPaths.size()) navigateTo(g_breadcrumbPaths[(size_t)(id-ID_BREADCRUMB_BASE)]);
         else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
         else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }

@@ -14,18 +14,18 @@ Updated: 2026-12-16
 The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, and Back/Forward history state.
 - New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
-- Browse folders and drives, with Back/Forward/Up navigation.
+- Browse folders and drives, with Back/Forward/Up navigation and clickable path breadcrumbs.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
 - Column sorting, with directories kept before files.
 - Debounced filename search and Photos/Videos filters.
+- Multi-selection, Recycle Bin deletion of selected items, and copying multiple paths as newline-separated text.
 - Dark file-list styling and keyboard shortcuts for navigation, open, recycle, photo zoom/rotate/slideshow, and video playback.
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
 - Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise rotation, and slideshow.
 - Media Foundation MFPlay video playback in the preview pane, subject to installed codecs.
 - Playback menu controls and Space/Escape shortcuts.
 - Context menu for Open, Copy path, and Recycle Bin.
-- Confirmed Recycle Bin delete and clipboard path copy.
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
@@ -39,10 +39,10 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 
 ## Next steps
 
-1. Confirm tab switching and per-tab navigation state pass CI and interactive desktop testing.
-2. Add breadcrumb navigation and safe multi-select file operations.
-3. Add rename, copy/move progress, and thumbnail caching.
-4. Add image metadata and test real video playback on Windows 10/11 with different codecs.
+1. Verify breadcrumb navigation and multi-selection actions on a real Windows desktop.
+2. Add safe copy/move progress, rename, and create-folder dialogs.
+3. Add thumbnail caching and image metadata.
+4. Test real video playback on Windows 10/11 with different codecs.
 5. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
 
 ## Safety
