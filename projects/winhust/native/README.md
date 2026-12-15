@@ -8,6 +8,7 @@ The current Windows x64 preview is a native Win32 application prototype written 
 
 - Multiple tabs with independent folder, filter, search, hidden-item visibility, sort column/direction, selection, focused item, and Back/Forward history. Ctrl+Tab/Shift+Tab and Ctrl+PageUp/PageDown cycle tabs.
 - Drive and folder browsing, address-bar navigation, clickable breadcrumbs, and cancellable background enumeration.
+- A native TreeView sidebar with Quick access known folders and This PC drive roots, including device-arrival/removal refresh.
 - Virtualized Details/ListView with Name, Type, Size, and Date modified columns; up to 100,000 visible entries per folder.
 - Debounced filename search and Files, Photos, and Videos filters.
 - Hidden files are hidden by default; Ctrl+H toggles visibility independently per tab.

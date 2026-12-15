@@ -342,7 +342,7 @@ static void populateNavigationTree() {
         const UINT type=GetDriveTypeW(root);
         if(type==DRIVE_NO_ROOT_DIR) continue;
         wchar_t volume[MAX_PATH]{};
-        GetVolumeInformationW(root,volume,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
+        if(type==DRIVE_FIXED) GetVolumeInformationW(root,volume,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
         const wchar_t* kind=type==DRIVE_REMOVABLE?L"Removable":
             type==DRIVE_REMOTE?L"Network":type==DRIVE_CDROM?L"CD/DVD":
             type==DRIVE_RAMDISK?L"RAM Disk":L"Local Disk";
@@ -2579,7 +2579,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
         return result;
     }
     if(argv) LocalFree(argv);
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES|ICC_TREEVIEW_CLASSES};
     if(!InitCommonControlsEx(&controls)) { if(g_comReady) CoUninitialize(); return 9; }
     HRESULT mf=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     g_mfReady=SUCCEEDED(mf);

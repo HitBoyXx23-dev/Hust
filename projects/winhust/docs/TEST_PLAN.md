@@ -5,6 +5,11 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 ## Explorer
 
 - Open a drive, known folder, nested folder, UNC path, and Unicode/long path.
+- Quick access lists Home, Desktop, Documents, Downloads, Pictures, Music, and Videos when those folders exist.
+- This PC lists available drive letters and labels; selecting a known folder or drive navigates inside WinHust.
+- The navigation tree tracks the active known folder or containing drive as the address bar changes.
+- Inserting or removing a removable drive refreshes the This PC list; removing the active drive returns to Home when available.
+- A missing navigation target or stale Back/Forward history entry must not corrupt the current path or either history stack.
 - Double-clicking a directory navigates inside WinHust rather than launching a second Explorer window.
 - Navigate back, forward, parent, and direct path entry.
 - Open multiple tabs and restore the selected tab after closing another.
