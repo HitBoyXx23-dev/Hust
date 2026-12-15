@@ -29,7 +29,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
-CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation with two tabs, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
+CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
 

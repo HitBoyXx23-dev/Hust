@@ -49,6 +49,8 @@ jobs:
           if ($asyncWic.ExitCode -ne 0) { throw "Asynchronous WIC decode self-test failed: exit $($asyncWic.ExitCode)" }
           $listView = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--listview-test' -Wait -PassThru
           if ($listView.ExitCode -ne 0) { throw "Virtual ListView self-test failed: exit $($listView.ExitCode)" }
+          $tabs = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--tabs-test' -Wait -PassThru
+          if ($tabs.ExitCode -ne 0) { throw "Tab state self-test failed: exit $($tabs.ExitCode)" }
           $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru
           if ($mf.ExitCode -ne 0) { throw "Media Foundation player initialization self-test failed: exit $($mf.ExitCode)" }
           Remove-Item $bmpPath -ErrorAction SilentlyContinue

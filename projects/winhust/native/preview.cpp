@@ -609,6 +609,7 @@ static void saveActiveTab() {
 static void restoreTab(int index) {
     if(index<0 || (size_t)index>=g_tabs.size()) return;
     g_activeTab=index;
+    if(g_tabsControl) TabCtrl_SetCurSel(g_tabsControl,index);
     const TabState& tab=g_tabs[(size_t)index];
     g_current=tab.path;
     g_mode=tab.mode;
@@ -997,12 +998,44 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     }
     return DefWindowProcW(w,m,a,b);
 }
+static int runTabsSelfTest() {
+    HWND window=CreateWindowW(L"WinHustWindow",L"WinHust tab test",WS_OVERLAPPEDWINDOW,
+                              0,0,900,600,nullptr,nullptr,g_instance,nullptr);
+    if(!window) return 1;
+    if(g_tabs.size()!=1 || g_activeTab!=0) { DestroyWindow(window); return 2; }
+    const fs::path firstPath=g_current;
+    const fs::path parent=firstPath.parent_path();
+    if(parent.empty() || !fs::is_directory(parent)) { DestroyWindow(window); return 3; }
+    createTab();
+    if(g_tabs.size()!=2 || g_activeTab!=1) { DestroyWindow(window); return 4; }
+    navigateTo(parent);
+    g_mode=2;
+    g_searchText=L"tab-test-filter";
+    refresh(g_current);
+    switchTab(0);
+    if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty()) {
+        DestroyWindow(window); return 5;
+    }
+    switchTab(1);
+    if(g_activeTab!=1 || g_current!=parent || g_mode!=2 ||
+       g_searchText!=L"tab-test-filter" || g_backHistory.size()!=1 ||
+       g_backHistory.front()!=firstPath) {
+        DestroyWindow(window); return 6;
+    }
+    closeTab();
+    if(g_tabs.size()!=1 || g_activeTab!=0 || g_current!=firstPath) {
+        DestroyWindow(window); return 7;
+    }
+    DestroyWindow(window);
+    return 0;
+}
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     g_instance=h;
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     g_comReady=SUCCEEDED(com);
     int argc=0;
     LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    const bool tabsTest=argv && argc>=2 && _wcsicmp(argv[1],L"--tabs-test")==0;
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-test")==0) {
         int result=runWicSelfTest(fs::path(argv[2]));
         LocalFree(argv);
@@ -1033,10 +1066,11 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     WNDCLASSW wc{}; wc.hInstance=h; wc.lpfnWndProc=mainProc; wc.lpszClassName=L"WinHustWindow";
     wc.hCursor=LoadCursor(nullptr,IDC_ARROW); wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH);
     if(!RegisterClassW(&wc)) return 1;
+    if(tabsTest) { int result=runTabsSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
     HWND w=CreateWindowW(wc.lpszClassName,L"WinHust | Files, Photos & Videos",
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1100,720,nullptr,nullptr,h,nullptr);
     if(!w) return 2;
-    g_main=w; ShowWindow(w,show); UpdateWindow(w);
+    g_main=w; ShowWindow(w,show); UpdateWindow(w); SetFocus(g_list);
     MSG msg; while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     if(g_mfReady) MFShutdown();
     if(g_comReady) CoUninitialize();
