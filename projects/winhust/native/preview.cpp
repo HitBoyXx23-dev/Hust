@@ -513,7 +513,7 @@ static void startSlideshow() {
     }
     g_slideshow=true;
     statusText(L"Slideshow started | 4 second interval");
-    if(SendMessageW(g_list,LB_GETCURSEL,0,0)<0) slideshowTick();
+    if(selectedIndex()<0) slideshowTick();
 }
 static void toggleSlideshow() {
     if(g_slideshow) { stopSlideshow(); statusText(L"Slideshow stopped"); }
@@ -576,7 +576,30 @@ static void navigateForward() {
     fs::path target=g_forwardHistory.back(); g_forwardHistory.pop_back();
     refresh(target);
 }
+static void openSelected();
+static void recycleSelected();
+static bool handleShortcut(WPARAM key) {
+    if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
+    if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
+    if(key=='R') { rotateImageClockwise(); return true; }
+    if(key=='+' || key==VK_ADD) { zoomBy(1.25); return true; }
+    if(key=='-' || key==VK_SUBTRACT) { zoomBy(0.8); return true; }
+    if(key=='0') { fitImage(); return true; }
+    if(key=='1') { actualImageSize(); return true; }
+    if(key==VK_F5) { toggleSlideshow(); return true; }
+    if(key==VK_BACK) { navigateBack(); return true; }
+    if(key==VK_DELETE) { recycleSelected(); return true; }
+    if(key==VK_RETURN) { openSelected(); return true; }
+    if(key=='L' && (GetKeyState(VK_CONTROL)&0x8000)) {
+        SetFocus(g_address); SendMessageW(g_address,EM_SETSEL,0,-1); return true;
+    }
+    if(key=='F' && (GetKeyState(VK_CONTROL)&0x8000)) {
+        SetFocus(g_search); SendMessageW(g_search,EM_SETSEL,0,-1); return true;
+    }
+    return false;
+}
 static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_KEYDOWN && handleShortcut(a)) return 0;
     if(m==WM_CONTEXTMENU) {
         POINT pt{getX(b),getY(b)};
         if(pt.x==-1 && pt.y==-1) GetCursorPos(&pt);
@@ -651,6 +674,7 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_KEYDOWN && handleShortcut(a)) return 0;
     if(m==WM_MOUSEWHEEL && !g_pixels.empty()) {
         POINT pt{getX(b),getY(b)}; ScreenToClient(w,&pt);
         double factor=GET_WHEEL_DELTA_WPARAM(a)>0?1.2:1.0/1.2;
@@ -718,6 +742,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
         g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
         ListView_SetExtendedListViewStyle(g_list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP|LVS_EX_HEADERDRAGDROP);
+        ListView_SetBkColor(g_list,RGB(24,24,24));
+        ListView_SetTextBkColor(g_list,RGB(24,24,24));
+        ListView_SetTextColor(g_list,RGB(238,238,238));
         const wchar_t* columns[]={L"Name",L"Type",L"Size",L"Date modified"};
         const int widths[]={210,95,90,145};
         for(int i=0;i<4;i++) {
@@ -769,20 +796,32 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_NOTIFY: {
         NMHDR* header=reinterpret_cast<NMHDR*>(b);
         if(header && header->hwndFrom==g_list) {
+            if(header->code==NM_CUSTOMDRAW) {
+                auto* draw=reinterpret_cast<NMLVCUSTOMDRAW*>(b);
+                if(draw->nmcd.dwDrawStage==CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if(draw->nmcd.dwDrawStage==CDDS_ITEMPREPAINT) return CDRF_NOTIFYSUBITEMDRAW;
+                if(draw->nmcd.dwDrawStage==(CDDS_ITEMPREPAINT|CDDS_SUBITEM)) {
+                    draw->clrText=RGB(238,238,238);
+                    draw->clrTextBk=(draw->nmcd.uItemState&CDIS_SELECTED)?RGB(58,58,58):RGB(24,24,24);
+                    return CDRF_NEWFONT;
+                }
+                return CDRF_DODEFAULT;
+            }
             if(header->code==LVN_GETDISPINFOW) {
                 auto* info=reinterpret_cast<NMLVDISPINFOW*>(b);
                 if((info->item.mask&LVIF_TEXT) && info->item.iItem>=0 && (size_t)info->item.iItem<g_entries.size()) {
                     const ScanEntry& item=g_entries[(size_t)info->item.iItem];
-                    std::wstring value;
+                    const std::wstring* value=&item.name;
+                    static const std::wstring empty;
                     switch(info->item.iSubItem) {
-                        case 0: value=item.name; break;
-                        case 1: value=item.type; break;
-                        case 2: value=item.isDirectory?L"":item.sizeText; break;
-                        case 3: value=item.modifiedText; break;
-                        default: break;
+                        case 0: value=&item.name; break;
+                        case 1: value=&item.type; break;
+                        case 2: value=item.isDirectory?&empty:&item.sizeText; break;
+                        case 3: value=&item.modifiedText; break;
+                        default: value=&empty; break;
                     }
                     if(info->item.pszText && info->item.cchTextMax>0)
-                        wcsncpy_s(info->item.pszText,info->item.cchTextMax,value.c_str(),_TRUNCATE);
+                        wcsncpy_s(info->item.pszText,info->item.cchTextMax,value->c_str(),_TRUNCATE);
                 }
                 return 0;
             }
@@ -845,16 +884,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         return 0;
     }
     case WM_KEYDOWN:
-        if(a==VK_SPACE) { toggleVideoPlayback(); return 0; }
-        if(a==VK_ESCAPE) { stopVideoPlayback(); return 0; }
-        if(a=='R') { rotateImageClockwise(); return 0; }
-        if(a=='+' || a==VK_ADD) { zoomBy(1.25); return 0; }
-        if(a=='-' || a==VK_SUBTRACT) { zoomBy(0.8); return 0; }
-        if(a=='0') { fitImage(); return 0; }
-        if(a=='1') { actualImageSize(); return 0; }
-        if(a==VK_F5) { toggleSlideshow(); return 0; }
+        if(handleShortcut(a)) return 0;
         break;
-    case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
+    case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
         HDC dc=(HDC)a; SetTextColor(dc,RGB(238,238,238)); SetBkColor(dc,RGB(24,24,24));
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
