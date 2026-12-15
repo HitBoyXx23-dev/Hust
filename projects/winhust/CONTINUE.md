@@ -32,7 +32,7 @@ It currently includes:
 - Browse folders and drives, with Back/Forward/Up navigation and clickable path breadcrumbs.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
-- Column sorting, with directories kept before files.
+- Column sorting, with directories kept before files and multi-selection restored by path.
 - Debounced filename search and Photos/Videos filters.
 - An optional Photos icon/thumbnail gallery using the Windows Shell thumbnail cache and a bounded 256-image LRU cache. Thumbnails load asynchronously and failed results are cached to avoid repeated work.
 - Multi-selection, Recycle Bin deletion of all selected items, and copying multiple paths as newline-separated text.

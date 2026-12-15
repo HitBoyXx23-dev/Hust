@@ -14,7 +14,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify new navigation clears only the active tab's Forward history.
 - If a destination becomes inaccessible, navigation must report an error without changing the tab's current location or history.
 - Sort by name, type, size, and modified date in both directions.
-- Sorting preserves the selected item and multi-selection by path even when row indexes change.
+- Sorting preserves every selected path and the focused item, including when row indexes change.
 - Filter a large directory without blocking input.
 - Select one item and multiple items; selection must survive harmless view refreshes.
 - If a selection becomes stale after a scan or filter update, open/rename/recycle actions must return a controlled error rather than indexing outside the item list.

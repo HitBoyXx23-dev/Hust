@@ -85,6 +85,8 @@ Assert-Contains $preview 'setPlaybackControlsVisible(true)' 'video playback reve
 Assert-Contains $preview 'setPlaybackControlsVisible(false)' 'non-video preview hides its controls'
 Assert-Contains $preview 'ShowWindow(g_seek,command)' 'seek control visibility is managed'
 Assert-Contains $preview 'findAdjacentPhotoIndex' 'photo navigation skips non-image files'
+Assert-Contains $preview 'restoreSelectionByPath' 'native Explorer sorting restores all selected paths'
+Assert-Contains $preview 'const auto selectedBefore=selectedPaths()' 'column sorting snapshots multi-selection before reordering'
 Assert-Contains $preview 'navigateAdjacentPhoto(-1)' 'left arrow navigates to the previous photo'
 Assert-Contains $preview 'navigateAdjacentPhoto(1)' 'right arrow navigates to the next photo'
 Assert-Contains $preview 'runPhotoNavigationSelfTest' 'adjacent photo navigation has edge-case smoke tests'

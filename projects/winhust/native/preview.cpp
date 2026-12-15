@@ -325,6 +325,19 @@ static std::vector<fs::path> selectedPaths() {
     }
     return paths;
 }
+static void restoreSelectionByPath(const std::vector<fs::path>& paths,const fs::path& primary) {
+    if(!g_list) return;
+    std::unordered_set<std::wstring> selected;
+    for(const auto& path:paths) selected.insert(path.wstring());
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+    for(size_t i=0;i<g_entries.size();++i) {
+        const std::wstring path=g_entries[i].path.wstring();
+        if(selected.find(path)==selected.end()) continue;
+        UINT state=LVIS_SELECTED;
+        if(!primary.empty() && path==primary.wstring()) state|=LVIS_FOCUSED;
+        ListView_SetItemState(g_list,(int)i,state,LVIS_SELECTED|LVIS_FOCUSED);
+    }
+}
 static HGLOBAL buildDropFilesBlock(const std::vector<fs::path>& paths) {
     if(paths.empty()) return nullptr;
     size_t totalChars=1;
@@ -1801,18 +1814,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
                 int column=click->iSubItem;
                 if(column==g_sortColumn) g_sortAscending=!g_sortAscending;
                 else { g_sortColumn=column; g_sortAscending=true; }
-                int oldSelection=selectedIndex();
-                std::wstring selectedPath;
-                if(oldSelection>=0 && (size_t)oldSelection<g_entries.size()) selectedPath=g_entries[(size_t)oldSelection].path.wstring();
+                const auto selectedBefore=selectedPaths();
+                const int focusedBefore=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+                fs::path primaryPath;
+                if(focusedBefore>=0 && (size_t)focusedBefore<g_entries.size())
+                    primaryPath=g_entries[(size_t)focusedBefore].path;
                 sortEntries(g_entries,g_sortColumn,g_sortAscending);
                 if(!g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
-                if(!selectedPath.empty()) {
-                    for(size_t i=0;i<g_entries.size();++i) if(g_entries[i].path.wstring()==selectedPath) {
-                        ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
-                        ListView_SetItemState(g_list,(int)i,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
-                        break;
-                    }
-                }
+                restoreSelectionByPath(selectedBefore,primaryPath);
+                showSelection();
                 statusText(L"Sorted by "+std::wstring(column==0?L"Name":column==1?L"Type":column==2?L"Size":L"Date modified")+(g_sortAscending?L" ascending":L" descending"));
                 return 0;
             }
@@ -1928,11 +1938,26 @@ static int runTabsSelfTest() {
         g_entries.push_back(std::move(entry));
     }
     ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
-    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
     ListView_SetItemState(g_list,0,LVIS_SELECTED,LVIS_SELECTED);
-    ListView_SetItemState(g_list,2,LVIS_SELECTED,LVIS_SELECTED);
+    ListView_SetItemState(g_list,2,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
     if(selectedPaths().size()!=2) { DestroyWindow(window); return 11; }
-    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
+    const auto selectedBeforeSort=selectedPaths();
+    const fs::path primaryBeforeSort=g_entries[2].path;
+    sortEntries(g_entries,0,false);
+    restoreSelectionByPath(selectedBeforeSort,primaryBeforeSort);
+    const auto selectedAfterSort=selectedPaths();
+    const int focusedAfterSort=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+    if(selectedAfterSort.size()!=2 || focusedAfterSort<0 || g_entries[(size_t)focusedAfterSort].path!=primaryBeforeSort) {
+        DestroyWindow(window); return 12;
+    }
+    std::unordered_set<std::wstring> restoredSelection;
+    for(const auto& path:selectedAfterSort) restoredSelection.insert(path.wstring());
+    if(restoredSelection.find((fs::path(L"C:\\WinHustTest")/L"alpha.txt").wstring())==restoredSelection.end() ||
+       restoredSelection.find((fs::path(L"C:\\WinHustTest")/L"gamma.txt").wstring())==restoredSelection.end()) {
+        DestroyWindow(window); return 13;
+    }
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
     ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
     g_entries.clear();
     switchTab(0);
