@@ -28,6 +28,9 @@ namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
+static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
+static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
+static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)); }
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 
@@ -348,7 +351,7 @@ static void layout(HWND w,int width,int height) {
 }
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(m==WM_MOUSEWHEEL && !g_pixels.empty()) {
-        POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)}; ScreenToClient(w,&pt);
+        POINT pt{getX(b),getY(b)}; ScreenToClient(w,&pt);
         double factor=GET_WHEEL_DELTA_WPARAM(a)>0?1.2:1.0/1.2;
         zoomAt(factor,pt.x,pt.y); return 0;
     }
@@ -402,11 +405,11 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         SetMenu(w,bar);
         const wchar_t* names[]={L"Files",L"Photos",L"Videos",L"Up",L"Open",L"Recycle",L"Copy path"};
         const int ids[]={ID_FILES,ID_PHOTOS,ID_VIDEOS,ID_UP,ID_OPEN,ID_DELETE,ID_COPY};
-        for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,(HMENU)(INT_PTR)ids[i],g_instance,nullptr);
-        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)(INT_PTR)ID_ADDRESS,g_instance,nullptr);
-        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,(HMENU)(INT_PTR)ID_GO,g_instance,nullptr);
-        g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,(HMENU)(INT_PTR)ID_SEARCH,g_instance,nullptr);
-        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,(HMENU)(INT_PTR)ID_LIST,g_instance,nullptr);
+        for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,controlId(ids[i]),g_instance,nullptr);
+        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,controlId(ID_ADDRESS),g_instance,nullptr);
+        CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,controlId(ID_GO),g_instance,nullptr);
+        g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
+        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
