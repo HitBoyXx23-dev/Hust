@@ -16,7 +16,7 @@ jobs:
       - name: Build native preview
         shell: pwsh
         run: |
-          $vswhere = Join-Path $env:ProgramFiles '(x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           if (-not (Test-Path $vswhere)) { throw "vswhere not found: $vswhere" }
           $vsPath = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (-not $vsPath) { throw "Visual Studio C++ x64 toolchain not found" }
