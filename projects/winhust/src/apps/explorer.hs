@@ -82,8 +82,10 @@ fn close_tab(workspace: mut ref ExplorerWorkspace, index: int) -> result<void, s
     workspace.tabs = native.winhust.collections.remove_at(workspace.tabs, index)
     if index < workspace.active_index
         workspace.active_index = workspace.active_index - 1
-    else if workspace.active_index >= workspace.tabs.length
-        workspace.active_index = workspace.tabs.length - 1
+    else
+        if workspace.active_index >= workspace.tabs.length
+            workspace.active_index = workspace.tabs.length - 1
+        end
     end
     native.winhust.window.invalidate_active()
     return ok()

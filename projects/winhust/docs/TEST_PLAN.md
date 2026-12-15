@@ -10,6 +10,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Open multiple tabs and restore the selected tab after closing another.
 - Verify each tab retains its own location, filter, sort, layout, selection, and Back/Forward history.
 - Verify closing the active, earlier, and final tab selects a valid remaining tab or rejects closing the final tab.
+- Opening a new tab with an empty target uses the active tab's current folder.
 - Verify new navigation clears only the active tab's Forward history.
 - If a destination becomes inaccessible, navigation must report an error without changing the tab's current location or history.
 - Sort by name, type, size, and modified date in both directions.

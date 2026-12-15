@@ -51,6 +51,7 @@ Assert-Contains $model 'struct ExplorerWorkspace' 'Explorer has a multi-tab work
 Assert-Contains $model 'back_history: list<string>' 'each tab owns its back history'
 Assert-Contains $explorer 'fn new_tab(workspace: mut ref ExplorerWorkspace' 'new tabs receive independent Explorer state'
 Assert-Contains $explorer 'fn close_tab(workspace: mut ref ExplorerWorkspace' 'tabs can be closed with a last-tab guard'
+Assert-NotContains $explorer 'else if workspace.active_index' 'tab closing uses the documented nested if/else block form'
 Assert-Contains $explorer 'fn switch_tab(workspace: mut ref ExplorerWorkspace' 'tab switching validates the selected index'
 Assert-Contains $explorer 'fn go_back(state: mut ref ExplorerState)' 'Explorer supports per-tab back navigation'
 Assert-Contains $explorer 'fn go_forward(state: mut ref ExplorerState)' 'Explorer supports per-tab forward navigation'
