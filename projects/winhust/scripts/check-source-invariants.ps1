@@ -93,6 +93,8 @@ Assert-Contains $preview 'ShowWindow(g_seek,command)' 'seek control visibility i
 Assert-Contains $preview 'findAdjacentPhotoIndex' 'photo navigation skips non-image files'
 Assert-Contains $preview 'restoreSelectionByPath' 'native Explorer sorting restores all selected paths'
 Assert-Contains $preview 'adjacentTabIndex' 'tab cycling wraps in both directions and rejects invalid state'
+Assert-Contains $preview 'sortHeaderLabel' 'active sort column exposes an ascending or descending marker'
+Assert-Contains $preview 'updateSortHeader()' 'sort header markers update after sorting and tab restoration'
 Assert-Contains $preview 'key==VK_TAB || key==VK_PRIOR || key==VK_NEXT' 'Ctrl+Tab and Ctrl+PageUp/PageDown navigate tabs'
 Assert-Contains $preview 'ShellExecuteExW(&execute)' 'file properties open through the Windows shell properties verb'
 Assert-Contains $preview 'includeFileByHiddenSetting' 'hidden file filtering has a testable attribute predicate'

@@ -17,6 +17,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify new navigation clears only the active tab's Forward history.
 - If a destination becomes inaccessible, navigation must report an error without changing the tab's current location or history.
 - Sort by name, type, size, and modified date in both directions.
+- The active sort column displays an ascending/descending marker and restores the correct marker when switching tabs.
 - Sorting preserves every selected path and the focused item, including when row indexes change.
 - Hidden files are excluded by default, can be shown with Ctrl+H, and the preference is independent per tab.
 - Toggling hidden files starts a new scan and clears selections that may no longer be valid.

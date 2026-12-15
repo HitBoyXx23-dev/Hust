@@ -160,6 +160,21 @@ static int compareText(const std::wstring& a,const std::wstring& b) {
     int result=CompareStringOrdinal(a.c_str(),(int)a.size(),b.c_str(),(int)b.size(),TRUE);
     return result==CSTR_LESS_THAN?-1:result==CSTR_GREATER_THAN?1:0;
 }
+static std::wstring sortHeaderLabel(int column,int activeColumn,bool ascending) {
+    static const wchar_t* labels[]={L"Name",L"Type",L"Size",L"Date modified"};
+    if(column<0 || column>=4) column=SORT_NAME;
+    std::wstring label=labels[column];
+    if(column==activeColumn) label+=ascending?L" \x25B2":L" \x25BC";
+    return label;
+}
+static void updateSortHeader() {
+    if(!g_list) return;
+    for(int i=0;i<4;i++) {
+        std::wstring label=sortHeaderLabel(i,g_sortColumn,g_sortAscending);
+        LVCOLUMNW column{}; column.mask=LVCF_TEXT; column.pszText=label.data();
+        ListView_SetColumn(g_list,i,&column);
+    }
+}
 static void sortEntries(std::vector<ScanEntry>& entries,int column,bool ascending) {
     std::sort(entries.begin(),entries.end(),[column,ascending](const ScanEntry& a,const ScanEntry& b) {
         if(a.isDirectory!=b.isDirectory) return a.isDirectory>b.isDirectory;
@@ -1185,6 +1200,7 @@ static void restoreTab(int index) {
     g_searchText=tab.search;
     g_sortColumn=tab.sortColumn;
     g_sortAscending=tab.sortAscending;
+    updateSortHeader();
     g_showHidden=tab.showHidden;
     updateHiddenMenuCheck();
     setThumbnailView(tab.thumbnails);
@@ -1772,6 +1788,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             column.pszText=const_cast<wchar_t*>(columns[i]); column.cx=widths[i]; column.iSubItem=i;
             ListView_InsertColumn(g_list,i,&column);
         }
+        updateSortHeader();
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP,400,152,500,410,w,nullptr,g_instance,nullptr);
         g_seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|TBS_HORZ|TBS_NOTICKS,400,566,260,28,w,controlId(ID_SEEK),g_instance,nullptr);
@@ -1969,6 +1986,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
                 int column=click->iSubItem;
                 if(column==g_sortColumn) g_sortAscending=!g_sortAscending;
                 else { g_sortColumn=column; g_sortAscending=true; }
+                updateSortHeader();
                 const auto selectedBefore=selectedPaths();
                 const int focusedBefore=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
                 fs::path primaryPath;
@@ -2071,6 +2089,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     return DefWindowProcW(w,m,a,b);
 }
 static int runTabsSelfTest() {
+    if(sortHeaderLabel(SORT_NAME,SORT_NAME,true)!=L"Name \x25B2" ||
+       sortHeaderLabel(SORT_SIZE,SORT_SIZE,false)!=L"Size \x25BC" ||
+       sortHeaderLabel(SORT_TYPE,SORT_SIZE,false)!=L"Type") return 18;
     if(adjacentTabIndex(0,2,-1)!=1 || adjacentTabIndex(1,2,1)!=0 ||
        adjacentTabIndex(0,0,1)!=-1 || adjacentTabIndex(2,2,1)!=-1) return 17;
     HWND window=CreateWindowW(L"WinHustWindow",L"WinHust tab test",WS_OVERLAPPEDWINDOW,

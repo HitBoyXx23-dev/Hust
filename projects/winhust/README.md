@@ -50,7 +50,7 @@ The preview currently includes:
 - Explorer tabs with independent folders, filters, search text, hidden-item visibility, sort state, selection, focused item, and navigation history.
 - Clickable breadcrumbs, Back/Forward/Up navigation, and a virtualized Details view.
 - Optional Photos thumbnail gallery backed by Windows Shell thumbnails and a bounded cache.
-- Debounced filename search, Photos/Videos filters, multi-select, and column sorting.
+- Debounced filename search, Photos/Videos filters, multi-select, and column sorting with a visible direction marker.
 - New folder, rename, Properties, hidden-item visibility toggle, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
 - Keyboard shortcuts for selection, navigation, file operations, filters, and media controls, including Ctrl+Tab/Shift+Tab and Ctrl+PageUp/PageDown for tab cycling.
 - Asynchronous WIC image decoding, EXIF orientation, camera/date metadata, zoom, pan, clockwise/counterclockwise rotation, Left/Right previous/next photo navigation, and slideshow.

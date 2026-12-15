@@ -11,7 +11,7 @@ The current Windows x64 preview is a native Win32 application prototype written 
 - Virtualized Details/ListView with Name, Type, Size, and Date modified columns; up to 100,000 visible entries per folder.
 - Debounced filename search and Files, Photos, and Videos filters.
 - Hidden files are hidden by default; Ctrl+H toggles visibility independently per tab.
-- Column sorting preserves selected paths and keyboard focus. Tab switching restores sort, selection, and focus after the asynchronous scan.
+- Column sorting preserves selected paths and keyboard focus and displays an ascending/descending header marker. Tab switching restores sort, selection, and focus after the asynchronous scan.
 - New folder, rename, Properties (Alt+Enter), Recycle Bin deletion, copy/move to folder, and native Cut/Copy/Paste.
 - Context menu for Open, Rename, Properties, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
 - Shell progress UI for copy/move, collision-safe destination naming, and protection against recursive self-copy/move.
