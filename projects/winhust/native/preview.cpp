@@ -56,8 +56,8 @@ static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
 static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336, CMD_SHOW_HIDDEN=337, CMD_OPEN_WITH=338;
-static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
-static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
+static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79, TIMER_DIRECTORY_DEBOUNCE=80;
+static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE && TIMER_DIRECTORY_DEBOUNCE!=TIMER_PLAYBACK && TIMER_DIRECTORY_DEBOUNCE!=TIMER_SEARCH_DEBOUNCE && TIMER_DIRECTORY_DEBOUNCE!=TIMER_SLIDESHOW, "UI timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_PLAYER_FAILED=WM_APP+11;
@@ -65,6 +65,7 @@ static constexpr UINT WM_PLAYER_ENDED=WM_APP+12;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
+static constexpr UINT WM_DIRECTORY_CHANGED=WM_APP+13;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr, g_sidebar=nullptr;
 HWND g_seek=nullptr, g_playPause=nullptr, g_stop=nullptr, g_volume=nullptr, g_speed=nullptr;
@@ -105,6 +106,10 @@ bool g_restoringTab=false, g_promptClassReady=false;
 std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
 std::atomic<uint64_t> g_thumbnailGeneration{0};
+std::atomic<uint64_t> g_directoryWatchGeneration{0};
+HANDLE g_directoryWatchStop=nullptr;
+std::thread g_directoryWatchThread;
+fs::path g_directoryWatchPath;
 struct ThumbnailCacheEntry { int imageIndex=-1; std::list<std::wstring>::iterator lru; };
 std::unordered_map<std::wstring,ThumbnailCacheEntry> g_thumbnailCache;
 std::list<std::wstring> g_thumbnailLru;
@@ -770,6 +775,51 @@ static void navigateAdjacentPhoto(int direction) {
 static bool includeFileByHiddenSetting(DWORD attributes,bool showHidden) {
     return showHidden || (attributes&FILE_ATTRIBUTE_HIDDEN)==0;
 }
+static void stopDirectoryWatch() {
+    ++g_directoryWatchGeneration;
+    if(g_directoryWatchStop) SetEvent(g_directoryWatchStop);
+    if(g_directoryWatchThread.joinable()) g_directoryWatchThread.join();
+    g_directoryWatchStop=nullptr;
+    g_directoryWatchPath.clear();
+    if(g_main) KillTimer(g_main,TIMER_DIRECTORY_DEBOUNCE);
+}
+static void startDirectoryWatch(const fs::path& folder) {
+    HANDLE stop=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    if(!stop) { statusText(L"Folder opened, but change monitoring could not start"); return; }
+    const DWORD changes=FILE_NOTIFY_CHANGE_FILE_NAME|FILE_NOTIFY_CHANGE_DIR_NAME|
+                        FILE_NOTIFY_CHANGE_SIZE|FILE_NOTIFY_CHANGE_LAST_WRITE|
+                        FILE_NOTIFY_CHANGE_ATTRIBUTES;
+    HANDLE change=FindFirstChangeNotificationW(folder.c_str(),FALSE,changes);
+    if(change==INVALID_HANDLE_VALUE) {
+        CloseHandle(stop);
+        statusText(L"Folder opened, but change monitoring is unavailable");
+        return;
+    }
+    g_directoryWatchStop=stop;
+    g_directoryWatchPath=folder;
+    const uint64_t generation=++g_directoryWatchGeneration;
+    const HWND target=g_main;
+    try {
+        g_directoryWatchThread=std::thread([stop,change,generation,target]() {
+            HANDLE waits[]={stop,change};
+            for(;;) {
+                const DWORD result=WaitForMultipleObjects(2,waits,FALSE,INFINITE);
+                if(result==WAIT_OBJECT_0) break;
+                if(result!=WAIT_OBJECT_0+1) break;
+                if(target) PostMessageW(target,WM_DIRECTORY_CHANGED,(WPARAM)generation,0);
+                if(!FindNextChangeNotification(change)) break;
+            }
+            FindCloseChangeNotification(change);
+            CloseHandle(stop);
+        });
+    } catch(...) {
+        FindCloseChangeNotification(change);
+        CloseHandle(stop);
+        g_directoryWatchStop=nullptr;
+        g_directoryWatchPath.clear();
+        statusText(L"Folder opened, but change monitoring could not start");
+    }
+}
 static void refresh(fs::path p,bool captureSelection=true) {
     stopSlideshow();
     std::error_code ec;
@@ -777,6 +827,7 @@ static void refresh(fs::path p,bool captureSelection=true) {
     fs::path normalized=fs::weakly_canonical(p,ec);
     if(ec) normalized=p;
     const bool folderChanged=normalized!=g_current;
+    stopDirectoryWatch();
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
         const bool filterChanged=tab.mode!=g_mode || tab.search!=g_searchText || tab.showHidden!=g_showHidden;
@@ -792,6 +843,7 @@ static void refresh(fs::path p,bool captureSelection=true) {
     }
     g_current=normalized;
     syncNavigationSelection();
+    startDirectoryWatch(g_current);
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
         tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
@@ -1989,6 +2041,11 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         statusText(makeImageStatus(result->path,g_imageWidth,g_imageHeight,result->camera,result->dateTaken));
         return 0;
     }
+    case WM_DIRECTORY_CHANGED:
+        if((uint64_t)a!=g_directoryWatchGeneration.load() || g_directoryWatchPath!=g_current) return 0;
+        KillTimer(w,TIMER_DIRECTORY_DEBOUNCE);
+        SetTimer(w,TIMER_DIRECTORY_DEBOUNCE,250,nullptr);
+        return 0;
     case WM_SCAN_COMPLETE: {
         std::unique_ptr<ScanResult> result(reinterpret_cast<ScanResult*>(b));
         if(!result || result->generation!=g_scanGeneration.load()) return 0;
@@ -2012,6 +2069,11 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(a==TIMER_PLAYBACK) { updatePlaybackControls(); return 0; }
         if(a==TIMER_SLIDESHOW) { slideshowTick(); return 0; }
         if(a==TIMER_SEARCH_DEBOUNCE) { KillTimer(w,TIMER_SEARCH_DEBOUNCE); refresh(g_current); return 0; }
+        if(a==TIMER_DIRECTORY_DEBOUNCE) {
+            KillTimer(w,TIMER_DIRECTORY_DEBOUNCE);
+            if(g_directoryWatchPath==g_current) refresh(g_current);
+            return 0;
+        }
         break;
     case WM_PLAYER_READY:
         if((uint64_t)a!=g_playerGeneration.load() || !g_player) return 0;
@@ -2262,6 +2324,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_DESTROY:
         ++g_thumbnailGeneration;
         KillTimer(w,TIMER_SEARCH_DEBOUNCE);
+        stopDirectoryWatch();
         stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
         stopPlayer();
@@ -2418,6 +2481,53 @@ static int runNavigationTreeSelfTest() {
     return 0;
 }
 
+static int runDirectoryWatchSelfTest() {
+    wchar_t temp[MAX_PATH]{},tempFile[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,temp) || !GetTempFileNameW(temp,L"WH",0,tempFile)) return 1;
+    DeleteFileW(tempFile);
+    if(!CreateDirectoryW(tempFile,nullptr)) return 2;
+    const fs::path folder=tempFile;
+    const fs::path created=folder/L"watch-created.txt";
+    HWND window=CreateWindowW(L"WinHustWindow",L"WinHust directory watch test",WS_OVERLAPPEDWINDOW,
+                              0,0,900,600,nullptr,nullptr,g_instance,nullptr);
+    if(!window) { fs::remove_all(folder); return 3; }
+    navigateTo(folder);
+    bool initialScan=false;
+    const ULONGLONG initialDeadline=GetTickCount64()+4000;
+    while(GetTickCount64()<initialDeadline && !initialScan) {
+        MSG message;
+        while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&message); DispatchMessageW(&message);
+        }
+        wchar_t status[128]{};
+        if(g_status) GetWindowTextW(g_status,status,128);
+        initialScan=wcsstr(status,L"items")!=nullptr;
+        Sleep(20);
+    }
+    if(!initialScan || g_directoryWatchPath!=folder) {
+        DestroyWindow(window); fs::remove_all(folder); return 4;
+    }
+    HANDLE file=CreateFileW(created.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE) { DestroyWindow(window); fs::remove_all(folder); return 5; }
+    CloseHandle(file);
+
+    bool discovered=false;
+    const ULONGLONG deadline=GetTickCount64()+5000;
+    while(GetTickCount64()<deadline && !discovered) {
+        MSG message;
+        while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&message); DispatchMessageW(&message);
+        }
+        for(const auto& entry:g_entries) {
+            if(sameNavigationPath(entry.path,created)) { discovered=true; break; }
+        }
+        Sleep(20);
+    }
+    DestroyWindow(window);
+    fs::remove_all(folder);
+    return discovered?0:6;
+}
+
 static int runFileOpsSelfTest() {
     wchar_t temp[MAX_PATH]{},tempFile[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,temp) || !GetTempFileNameW(temp,L"WH",0,tempFile)) return 1;
@@ -2554,6 +2664,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     const bool tabsTest=argv && argc>=2 && _wcsicmp(argv[1],L"--tabs-test")==0;
     const bool navigationTest=argv && argc>=2 && _wcsicmp(argv[1],L"--navigation-test")==0;
+    const bool directoryWatchTest=argv && argc>=2 && _wcsicmp(argv[1],L"--directory-watch-test")==0;
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-test")==0) {
         int result=runWicSelfTest(fs::path(argv[2]));
         LocalFree(argv);
@@ -2591,6 +2702,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     if(!RegisterClassW(&wc)) return 1;
     if(tabsTest) { int result=runTabsSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
     if(navigationTest) { int result=runNavigationTreeSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
+    if(directoryWatchTest) { int result=runDirectoryWatchSelfTest(); if(g_mfReady) MFShutdown(); if(g_comReady) CoUninitialize(); return result; }
     HWND w=CreateWindowW(wc.lpszClassName,L"WinHust | Files, Photos & Videos",
         WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1100,720,nullptr,nullptr,h,nullptr);
     if(!w) return 2;
