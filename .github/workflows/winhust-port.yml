@@ -1,0 +1,44 @@
+name: WinHust Rust-to-Hust conversion audit
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - winhust/bootstrap
+    paths:
+      - "projects/winhust/**"
+      - ".github/workflows/winhust-port.yml"
+      - "bin/HustInterpreter.exe"
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    name: Convert WinRust modules with the Hust translator
+    runs-on: windows-latest
+    steps:
+      - name: Check out Hust and WinHust
+        uses: actions/checkout@v4
+
+      - name: Check out WinRust reference
+        uses: actions/checkout@v4
+        with:
+          repository: Lemxy/WinRust
+          ref: main
+          path: _upstream/WinRust
+
+      - name: Convert selected WinRust modules to Hust source
+        shell: pwsh
+        run: |
+          ./projects/winhust/scripts/convert-winrust.ps1 `
+            -UpstreamPath "./_upstream/WinRust" `
+            -OutputPath "./artifacts/winhust-rust2hust"
+
+      - name: Upload conversion audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinHust-Rust2Hust-Audit
+          path: artifacts/winhust-rust2hust/
+          if-no-files-found: error
+          retention-days: 14
