@@ -355,8 +355,6 @@ static void refresh(fs::path p) {
         updateTabLabel();
     }
     updateBreadcrumbs();
-    if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
-    }
     SetWindowTextW(g_address,g_current.c_str());
     ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
     g_entries.clear();
@@ -481,7 +479,7 @@ static int runListViewSelfTest() {
     if(!InitCommonControlsEx(&controls)) return 1;
     HWND parent=CreateWindowExW(0,L"STATIC",L"WinHust list test",WS_POPUP,0,0,64,64,nullptr,nullptr,g_instance,nullptr);
     if(!parent) return 2;
-    HWND list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL,0,0,64,64,parent,nullptr,g_instance,nullptr);
+    HWND list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|LVS_REPORT|LVS_OWNERDATA,0,0,64,64,parent,nullptr,g_instance,nullptr);
     if(!list) { DestroyWindow(parent); return 3; }
     const wchar_t* names[]={L"Name",L"Type",L"Size",L"Date modified"};
     for(int i=0;i<4;i++) {
@@ -1094,9 +1092,31 @@ static int runTabsSelfTest() {
     createTab();
     if(g_tabs.size()!=2 || g_activeTab!=1) { DestroyWindow(window); return 4; }
     navigateTo(parent);
+    if(g_breadcrumbFor!=parent || g_breadcrumbPaths.empty()) { DestroyWindow(window); return 8; }
+    if(g_breadcrumbPaths.size()>1) {
+        const fs::path rootPath=g_breadcrumbPaths.front();
+        SendMessageW(g_main,WM_COMMAND,MAKEWPARAM(ID_BREADCRUMB_BASE,0),0);
+        if(g_current!=rootPath) { DestroyWindow(window); return 9; }
+        navigateBack();
+        if(g_current!=parent) { DestroyWindow(window); return 10; }
+    }
     g_mode=2;
     g_searchText=L"tab-test-filter";
     refresh(g_current);
+    g_entries.clear();
+    for(const wchar_t* name:{L"alpha.txt",L"beta.txt",L"gamma.txt"}) {
+        ScanEntry entry; entry.path=fs::path(L"C:\\WinHustTest")/name;
+        entry.name=name; entry.nameKey=lower(entry.name); entry.type=L"txt file";
+        g_entries.push_back(std::move(entry));
+    }
+    ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
+    ListView_SetItemState(g_list,0,LVIS_SELECTED,LVIS_SELECTED);
+    ListView_SetItemState(g_list,2,LVIS_SELECTED,LVIS_SELECTED);
+    if(selectedPaths().size()!=2) { DestroyWindow(window); return 11; }
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
+    ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+    g_entries.clear();
     switchTab(0);
     if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty()) {
         DestroyWindow(window); return 5;
