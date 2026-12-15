@@ -84,7 +84,7 @@ The initial Hust modules use the following native service names. These are requi
 - `native.winhust.media.is_image_path`, `is_video_path`, `decode_image_async`, `cancel_image_requests_before`, `release_image`, `zoom_about_cursor`, `rotate_image`
 - `native.winhust.media.open_video_async`, `play`, `pause`, `seek`, `set_volume`, `set_muted`, `set_playback_rate`, `select_audio`, `select_subtitle`, `close_video`, `saved_position`, `save_position`, `save_position_throttled`
 - `native.winhust.window.invalidate_active`, `schedule_timer`, `cancel_timer`, `set_video_fullscreen`
-- `native.winhust.collections.remove_at`, `find_thumbnail`, `find_lru_unpinned_thumbnail`
+- `native.winhust.collections.remove_at`, `find_thumbnail`, `find_file_entry`, `find_lru_unpinned_thumbnail`
 - `native.winhust.clock.monotonic_ticks`
 - `native.winhust.math.min_u64`, `clamp_f64`, `clamp_u32`
 

@@ -57,6 +57,8 @@ Assert-Contains $explorer 'fn close_tab(workspace: mut ref ExplorerWorkspace' 't
 Assert-NotContains $explorer 'else if workspace.active_index' 'tab closing uses the documented nested if/else block form'
 Assert-Contains $explorer 'fn switch_tab(workspace: mut ref ExplorerWorkspace' 'tab switching validates the selected index'
 Assert-Contains $explorer 'fn go_back(state: mut ref ExplorerState)' 'Explorer supports per-tab back navigation'
+Assert-Contains $explorer 'find_file_entry(state.entries, selected_path)' 'sorting restores the primary selection by path'
+Assert-Contains $explorer 'state.selected_index = none' 'sorting clears stale row indexes before restoring selection'
 Assert-Contains $explorer 'fn go_forward(state: mut ref ExplorerState)' 'Explorer supports per-tab forward navigation'
 Assert-Contains $explorer 'fn load_entries(location: string' 'Explorer has a shared list-loading path'
 Assert-Contains $explorer 'entries = load_entries(canonical, state.filter_text, state.sort_mode, state.ascending)?' 'navigation loads the destination before mutating tab state'

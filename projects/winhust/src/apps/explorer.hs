@@ -184,9 +184,22 @@ fn set_filter(state: mut ref ExplorerState, query: string) -> result<void, strin
 end
 
 fn set_sort(state: mut ref ExplorerState, mode: SortMode, ascending: bool)
+    selected_path = ""
+    if state.selected_index != none
+        old_index = state.selected_index?
+        if old_index >= 0 and old_index < state.entries.length
+            selected_path = state.entries[old_index].path
+        end
+    end
+
     state.sort_mode = mode
     state.ascending = ascending
     native.winhust.fs.sort_entries(state.entries, mode, ascending)
+
+    state.selected_index = none
+    if selected_path != ""
+        state.selected_index = native.winhust.collections.find_file_entry(state.entries, selected_path)
+    end
     native.winhust.window.invalidate_active()
 end
 
