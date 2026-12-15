@@ -35,7 +35,7 @@ namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_NEW_TAB=108, ID_CLOSE_TAB=109;
-static constexpr int ID_NEW_FOLDER=110, ID_RENAME=111;
+static constexpr int ID_NEW_FOLDER=110, ID_RENAME=111, ID_COPY_TO=112, ID_MOVE_TO=113;
 static constexpr int ID_BREADCRUMB_BASE=600;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
@@ -44,7 +44,7 @@ static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
-static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327;
+static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77;
 static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -773,6 +773,8 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(menu,MF_STRING,ID_OPEN,L"Open");
         AppendMenuW(menu,MF_STRING,CMD_RENAME,L"Rename\tF2");
         AppendMenuW(menu,MF_STRING,CMD_NEW_FOLDER,L"New folder");
+        AppendMenuW(menu,MF_STRING,CMD_COPY_TO,L"Copy to...");
+        AppendMenuW(menu,MF_STRING,CMD_MOVE_TO,L"Move to...");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,ID_COPY,L"Copy path");
         AppendMenuW(menu,MF_STRING,ID_DELETE,L"Move to Recycle Bin");
@@ -941,6 +943,80 @@ static bool renamePath(const fs::path& source,const std::wstring& name,fs::path&
     if(ec) { error=L"Could not rename the item. Check permissions and try again."; return false; }
     return true;
 }
+static int CALLBACK browseFolderProc(HWND window,UINT message,LPARAM,LPARAM data) {
+    if(message==BFFM_INITIALIZED && data)
+        SendMessageW(window,BFFM_SETSELECTIONW,TRUE,data);
+    return 0;
+}
+static bool chooseFolder(fs::path& folder,const std::wstring& title) {
+    std::wstring initial=g_current.wstring();
+    BROWSEINFOW browse{};
+    browse.hwndOwner=g_main;
+    browse.lpszTitle=title.c_str();
+    browse.ulFlags=BIF_RETURNONLYFSDIRS|BIF_NEWDIALOGSTYLE|BIF_EDITBOX;
+    browse.lpfn=browseFolderProc;
+    browse.lParam=reinterpret_cast<LPARAM>(initial.c_str());
+    LPITEMIDLIST selected=SHBrowseForFolderW(&browse);
+    if(!selected) return false;
+    wchar_t path[MAX_PATH]{};
+    const bool ok=SHGetPathFromIDListW(selected,path)!=FALSE;
+    CoTaskMemFree(selected);
+    if(!ok) return false;
+    folder=path;
+    return true;
+}
+static bool pathIsWithin(const fs::path& child,const fs::path& parent) {
+    std::error_code childError,parentError;
+    fs::path c=fs::weakly_canonical(child,childError);
+    fs::path p=fs::weakly_canonical(parent,parentError);
+    if(childError) c=child.lexically_normal();
+    if(parentError) p=parent.lexically_normal();
+    auto ci=c.begin(),pi=p.begin();
+    for(;pi!=p.end();++pi,++ci) {
+        if(ci==c.end() || compareText(pi->wstring(),ci->wstring())!=0) return false;
+    }
+    return true;
+}
+static void copyMoveSelected(bool move) {
+    const auto paths=selectedPaths();
+    if(paths.empty()) { statusText(L"Select one or more items first"); return; }
+    fs::path destination;
+    const std::wstring title=move?L"Choose a destination to move the selected items":L"Choose a destination to copy the selected items";
+    if(!chooseFolder(destination,title)) return;
+    std::error_code ec;
+    destination=fs::weakly_canonical(destination,ec);
+    if(ec) { statusText(L"Could not resolve the destination folder"); return; }
+    for(const auto& source:paths) {
+        if(destination==source.parent_path()) {
+            statusText(L"The destination is already the item's current folder");
+            return;
+        }
+        std::error_code typeError;
+        if(fs::is_directory(source,typeError) && pathIsWithin(destination,source)) {
+            MessageBoxW(g_main,L"A folder cannot be copied or moved into itself or one of its subfolders.",
+                        L"WinHust",MB_OK|MB_ICONWARNING);
+            return;
+        }
+    }
+    std::wstring from;
+    for(const auto& source:paths) { from+=source.wstring(); from.push_back(L'\0'); }
+    from.push_back(L'\0');
+    std::wstring to=destination.wstring(); to.push_back(L'\0'); to.push_back(L'\0');
+    SHFILEOPSTRUCTW operation{};
+    operation.hwnd=g_main;
+    operation.wFunc=move?FO_MOVE:FO_COPY;
+    operation.pFrom=from.c_str();
+    operation.pTo=to.c_str();
+    operation.fFlags=FOF_NOCONFIRMMKDIR|FOF_RENAMEONCOLLISION;
+    const int result=SHFileOperationW(&operation);
+    if(result!=0 || operation.fAnyOperationsAborted) {
+        statusText(move?L"Move failed or was cancelled":L"Copy failed or was cancelled");
+        return;
+    }
+    statusText((move?L"Moved ":L"Copied ")+std::to_wstring(paths.size())+
+               L" item(s) to "+destination.filename().wstring());
+    if(move) refresh(g_current);
+}
 static void createNewFolder() {
     std::wstring name;
     if(!promptText(L"New folder",L"Enter a name for the new folder:",L"New folder",name)) return;
@@ -1033,6 +1109,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
         AppendMenuW(file,MF_STRING,CMD_NEW_FOLDER,L"New folder\tCtrl+Shift+N");
         AppendMenuW(file,MF_STRING,CMD_RENAME,L"Rename\tF2");
+        AppendMenuW(file,MF_STRING,CMD_COPY_TO,L"Copy to...");
+        AppendMenuW(file,MF_STRING,CMD_MOVE_TO,L"Move to...");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)file,L"File");
         AppendMenuW(navigation,MF_STRING,CMD_BACK,L"Back");
         AppendMenuW(navigation,MF_STRING,CMD_FORWARD,L"Forward");
@@ -1195,6 +1273,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_CLOSE_TAB||id==ID_CLOSE_TAB) closeTab();
         else if(id==CMD_NEW_FOLDER||id==ID_NEW_FOLDER) createNewFolder();
         else if(id==CMD_RENAME||id==ID_RENAME) renameSelected();
+        else if(id==CMD_COPY_TO||id==ID_COPY_TO) copyMoveSelected(false);
+        else if(id==CMD_MOVE_TO||id==ID_MOVE_TO) copyMoveSelected(true);
         else if(id>=ID_BREADCRUMB_BASE && (size_t)(id-ID_BREADCRUMB_BASE)<g_breadcrumbPaths.size()) navigateTo(g_breadcrumbPaths[(size_t)(id-ID_BREADCRUMB_BASE)]);
         else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
@@ -1304,8 +1384,9 @@ static int runFileOpsSelfTest() {
     if(!renamePath(original,L"renamed.txt",renamed,error) || !fs::exists(renamed) || fs::exists(original)) {
         fs::remove_all(folder); return 6;
     }
+    if(!pathIsWithin(created,folder) || pathIsWithin(folder,created)) { fs::remove_all(folder); return 7; }
     fs::path duplicate;
-    if(createFolderNamed(folder,L"Created",duplicate,error)) { fs::remove_all(folder); return 7; }
+    if(createFolderNamed(folder,L"Created",duplicate,error)) { fs::remove_all(folder); return 8; }
     fs::remove_all(folder);
     return 0;
 }

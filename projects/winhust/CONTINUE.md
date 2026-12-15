@@ -21,16 +21,17 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Debounced filename search and Photos/Videos filters.
 - Multi-selection, Recycle Bin deletion of all selected items, and copying multiple paths as newline-separated text.
 - New folder and rename commands, with a modal input prompt and validation for invalid Windows names and reserved device names.
+- Copy and Move to folder-picker workflows using Windows Shell progress UI, collision-safe destination renaming, and rejection of recursive self-copy/move targets.
 - Dark file-list styling and keyboard shortcuts for navigation, open, recycle, rename, new folder, photo zoom/rotate/slideshow, and video playback.
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
 - Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise rotation, and slideshow.
 - Media Foundation MFPlay video playback in the preview pane, subject to installed codecs.
 - Playback menu controls and Space/Escape shortcuts.
-- Context menu for Open, Rename, New folder, Copy path, and Recycle Bin.
+- Context menu for Open, Rename, New folder, Copy to, Move to, Copy path, and Recycle Bin.
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
-CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation and rename helpers, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
+CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, and MFPlay initialization. It does not test every codec or replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
 
@@ -40,7 +41,7 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 
 ## Next steps
 
-1. Add safe copy/move progress with a folder picker.
+1. Add copy/move cancellation, operation details, and robust rollback/error reporting.
 2. Add thumbnail caching and image metadata.
 3. Test real video playback on Windows 10/11 with different codecs.
 4. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
