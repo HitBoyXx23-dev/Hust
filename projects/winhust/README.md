@@ -47,7 +47,7 @@ A working **Windows x64 native preview executable** is produced by the [WinHust 
 
 The preview currently includes:
 
-- Explorer tabs with independent folders, filters, search text, and navigation history.
+- Explorer tabs with independent folders, filters, search text, sort state, selection, focused item, and navigation history.
 - Clickable breadcrumbs, Back/Forward/Up navigation, and a virtualized Details view.
 - Optional Photos thumbnail gallery backed by Windows Shell thumbnails and a bounded cache.
 - Debounced filename search, Photos/Videos filters, multi-select, and column sorting.

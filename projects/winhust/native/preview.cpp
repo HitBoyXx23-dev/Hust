@@ -84,7 +84,7 @@ struct ScanEntry {
     bool isDirectory=false, hasSize=false, hasModified=false;
 };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
-struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; int mode=0; std::wstring search; bool thumbnails=false; };
+struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; std::vector<fs::path> selectedPaths; fs::path focusedPath; int mode=0, sortColumn=SORT_NAME; std::wstring search; bool thumbnails=false, sortAscending=true; };
 struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::wstring camera,dateTaken; std::vector<BYTE> pixels; };
 struct ThumbnailResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; HBITMAP bitmap=nullptr; };
 fs::path g_current;
@@ -337,13 +337,13 @@ static void restoreSelectionByPath(const std::vector<fs::path>& paths,const fs::
     int primaryIndex=-1;
     for(size_t i=0;i<g_entries.size();++i) {
         const std::wstring path=g_entries[i].path.wstring();
-        if(selected.find(path)==selected.end()) continue;
-        ListView_SetItemState(g_list,(int)i,LVIS_SELECTED,LVIS_SELECTED);
+        if(selected.find(path)!=selected.end())
+            ListView_SetItemState(g_list,(int)i,LVIS_SELECTED,LVIS_SELECTED);
         if(!primary.empty() && path==primary.wstring()) primaryIndex=(int)i;
     }
 
-    // Restore focus only after all selected rows have been updated. Setting
-    // LVIS_FOCUSED in the selection loop can be cleared by a later row.
+    // Restore focus after selection. The focused row can be independent of
+    // the selected rows, as in standard Ctrl+Arrow navigation.
     if(primaryIndex>=0)
         ListView_SetItemState(g_list,primaryIndex,LVIS_FOCUSED,LVIS_FOCUSED);
 }
@@ -638,15 +638,31 @@ static void navigateAdjacentPhoto(int direction) {
     ListView_EnsureVisible(g_list,next,FALSE);
     showSelection();
 }
-static void refresh(fs::path p) {
+static void refresh(fs::path p,bool captureSelection=true) {
     stopSlideshow();
     std::error_code ec;
     if(!fs::is_directory(p,ec)) { statusText(L"Folder unavailable or access denied"); return; }
-    g_current=fs::weakly_canonical(p,ec);
-    if(ec) g_current=p;
+    fs::path normalized=fs::weakly_canonical(p,ec);
+    if(ec) normalized=p;
+    const bool folderChanged=normalized!=g_current;
+    if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
+        TabState& tab=g_tabs[(size_t)g_activeTab];
+        const bool filterChanged=tab.mode!=g_mode || tab.search!=g_searchText;
+        if(captureSelection && !folderChanged && !filterChanged) {
+            tab.selectedPaths=selectedPaths();
+            const int focused=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+            tab.focusedPath=(focused>=0 && (size_t)focused<g_entries.size())?g_entries[(size_t)focused].path:fs::path();
+        }
+        if(folderChanged || filterChanged) {
+            tab.selectedPaths.clear();
+            tab.focusedPath.clear();
+        }
+    }
+    g_current=normalized;
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
         tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
+        tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
         tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
         updateTabLabel();
     }
@@ -1138,16 +1154,22 @@ static void saveActiveTab() {
     if(g_activeTab<0 || (size_t)g_activeTab>=g_tabs.size()) return;
     TabState& tab=g_tabs[(size_t)g_activeTab];
     tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
+    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
+    tab.selectedPaths=selectedPaths();
+    const int focused=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+    tab.focusedPath=(focused>=0 && (size_t)focused<g_entries.size())?g_entries[(size_t)focused].path:fs::path();
     tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
 }
 static void restoreTab(int index) {
     if(index<0 || (size_t)index>=g_tabs.size()) return;
     g_activeTab=index;
     if(g_tabsControl) TabCtrl_SetCurSel(g_tabsControl,index);
-    const TabState& tab=g_tabs[(size_t)index];
+    TabState& tab=g_tabs[(size_t)index];
     g_current=tab.path;
     g_mode=tab.mode;
     g_searchText=tab.search;
+    g_sortColumn=tab.sortColumn;
+    g_sortAscending=tab.sortAscending;
     setThumbnailView(tab.thumbnails);
     g_backHistory=tab.backHistory;
     g_forwardHistory=tab.forwardHistory;
@@ -1156,7 +1178,7 @@ static void restoreTab(int index) {
         SetWindowTextW(g_search,g_searchText.c_str());
         g_restoringTab=false;
     }
-    refresh(g_current);
+    refresh(g_current,false);
 }
 static void switchTab(int index) {
     if(index<0 || (size_t)index>=g_tabs.size() || index==g_activeTab) return;
@@ -1166,6 +1188,7 @@ static void switchTab(int index) {
 static void createTab() {
     saveActiveTab();
     TabState tab; tab.path=g_current; tab.mode=0; tab.search=L"";
+    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
     g_tabs.push_back(std::move(tab));
     const int index=(int)g_tabs.size()-1;
     std::wstring label=g_tabs[(size_t)index].path.filename().wstring();
@@ -1764,6 +1787,13 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(!result || result->generation!=g_scanGeneration.load()) return 0;
         g_entries=std::move(result->entries);
         ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+        if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
+            TabState& tab=g_tabs[(size_t)g_activeTab];
+            restoreSelectionByPath(tab.selectedPaths,tab.focusedPath);
+            tab.selectedPaths=selectedPaths();
+            const int focused=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+            tab.focusedPath=(focused>=0 && (size_t)focused<g_entries.size())?g_entries[(size_t)focused].path:fs::path();
+        }
         if(!g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
         std::wstring message=std::to_wstring(g_entries.size())+L" items";
         if(result->truncated) message+=L" (first 100,000 shown)";
@@ -2067,15 +2097,31 @@ static int runTabsSelfTest() {
     ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
     ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
     g_entries.clear();
+    g_sortColumn=SORT_SIZE; g_sortAscending=false;
     switchTab(0);
-    if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty()) {
+    if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty() ||
+       g_sortColumn!=SORT_NAME || !g_sortAscending) {
         DestroyWindow(window); return 5;
     }
     switchTab(1);
     if(g_activeTab!=1 || g_current!=parent || g_mode!=2 ||
        g_searchText!=L"tab-test-filter" || g_backHistory.size()!=1 ||
-       g_backHistory.front()!=firstPath) {
+       g_backHistory.front()!=firstPath || g_sortColumn!=SORT_SIZE || g_sortAscending ||
+       g_tabs[1].selectedPaths.size()!=2 || g_tabs[1].focusedPath!=primaryBeforeSort) {
         DestroyWindow(window); return 6;
+    }
+    g_entries.clear();
+    for(const wchar_t* name:{L"alpha.txt",L"beta.txt",L"gamma.txt"}) {
+        ScanEntry entry; entry.path=fs::path(L"C:\\WinHustTest")/name;
+        entry.name=name; entry.nameKey=lower(entry.name); entry.type=L"txt file";
+        g_entries.push_back(std::move(entry));
+    }
+    ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+    restoreSelectionByPath(g_tabs[1].selectedPaths,g_tabs[1].focusedPath);
+    const int restoredTabFocus=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
+    if(selectedPaths().size()!=2 || restoredTabFocus<0 ||
+       g_entries[(size_t)restoredTabFocus].path!=primaryBeforeSort) {
+        DestroyWindow(window); return 16;
     }
     closeTab();
     if(g_tabs.size()!=1 || g_activeTab!=0 || g_current!=firstPath) {
