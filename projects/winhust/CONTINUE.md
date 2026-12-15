@@ -2,6 +2,12 @@
 
 Updated: 2026-12-16
 
+## Latest source correctness pass
+
+The Hust application modules now retain an unfiltered media-library collection so changing search queries does not discard scan results. Scan batches deduplicate against that source collection, and file updates/removals update it before the visible query is reapplied. Thumbnail cache replacement and clearing now protect pinned image handles, and budget checks avoid unsigned addition overflow. Photos invalidate late decode callbacks and release stale image handles when navigating, failing, or emptying the gallery. Video state is committed only after native controls succeed, restored positions are clamped, media-ready updates the playing state, and looping restarts playback. Explorer folder activation now navigates within the app.
+
+A PowerShell static source-invariant check runs in CI. It is a regression guard only, not a Hust compiler/type-check; the native preview remains C++ until the Hust compiler and Windows FFI can build the application.
+
 ## Current branch
 
 - Repository: https://github.com/HitBoyXx23-dev/Hust
@@ -44,9 +50,9 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 ## Next steps
 
 1. Test thumbnail gallery scrolling and video playback on a real Windows desktop.
-2. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
-3. Add subtitle/audio track selection and media resume position.
-4. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
+2. Implement and test the native platform adapters declared in NATIVE_CONTRACT.md.
+3. Add a real Hust compiler/type-check step for these source modules when the toolchain supports the required language subset.
+4. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
 
 ## Safety
 

@@ -58,12 +58,22 @@ fn insert(cache: mut ref ThumbnailCache, key: string, image: usize, bytes: u64) 
 
     old_index = native.winhust.collections.find_thumbnail(cache.entries, key)
     if old_index != none
+        old = cache.entries[old_index?]
+        if old.image_handle == image
+            cache.entries[old_index?].last_used_tick = native.winhust.clock.monotonic_ticks()
+            return ok()
+        end
+        if old.pin_count > 0
+            native.winhust.media.release_image(image)
+            return error("Cannot replace a visible thumbnail")
+        end
+
         old = native.winhust.collections.remove_at(cache.entries, old_index?)
         cache.used_bytes = cache.used_bytes - old.byte_size
         native.winhust.media.release_image(old.image_handle)
     end
 
-    while cache.used_bytes + bytes > cache.max_bytes
+    while cache.used_bytes > cache.max_bytes - bytes
         victim_index = native.winhust.collections.find_lru_unpinned_thumbnail(cache.entries)
         if victim_index == none
             native.winhust.media.release_image(image)
@@ -86,10 +96,17 @@ fn insert(cache: mut ref ThumbnailCache, key: string, image: usize, bytes: u64) 
     return ok()
 end
 
-fn clear(cache: mut ref ThumbnailCache)
+fn clear(cache: mut ref ThumbnailCache) -> result<void, string>
+    for entry in cache.entries
+        if entry.pin_count > 0
+            return error("Cannot clear thumbnail cache while visible items are pinned")
+        end
+    end
+
     for entry in cache.entries
         native.winhust.media.release_image(entry.image_handle)
     end
     cache.entries = list<Thumbnail>()
     cache.used_bytes = 0
+    return ok()
 end

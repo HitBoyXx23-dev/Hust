@@ -4,6 +4,7 @@ use winhust.core.model
 
 fn start_scan(state: mut ref MediaLibraryState) -> result<void, string>
     state.generation = state.generation + 1
+    state.all_items = list<MediaItem>()
     state.items = list<MediaItem>()
     state.is_scanning = true
     state.error_text = ""
@@ -26,8 +27,8 @@ fn scan_batch(state: mut ref MediaLibraryState, generation: u64, batch: list<Med
     end
 
     for item in batch
-        if not native.winhust.collections.contains_media_path(state.items, item.path)
-            state.items.push(item)
+        if not native.winhust.collections.contains_media_path(state.all_items, item.path)
+            state.all_items.push(item)
         end
     end
 
@@ -71,7 +72,7 @@ fn set_query(state: mut ref MediaLibraryState, query: string) -> result<void, st
 end
 
 fn apply_query(state: mut ref MediaLibraryState) -> result<void, string>
-    state.items = native.winhust.media.filter_library_items(state.items, state.query)
+    state.items = native.winhust.media.filter_library_items(state.all_items, state.query)
     native.winhust.media.sort_library_items(state.items, SortMode.DateAdded, false)
     native.winhust.window.invalidate_active()
     return ok()
@@ -96,15 +97,15 @@ end
 
 fn file_changed(state: mut ref MediaLibraryState, path: string, removed: bool) -> result<void, string>
     if removed
-        state.items = native.winhust.collections.remove_media_path(state.items, path)
+        state.all_items = native.winhust.collections.remove_media_path(state.all_items, path)
         if state.selected_path == path
             state.selected_path = ""
         end
-        return ok()
+        return apply_query(state)
     end
 
     item = native.winhust.media.read_media_metadata(path, state.kind)?
-    native.winhust.collections.upsert_media_item(state.items, item)
+    native.winhust.collections.upsert_media_item(state.all_items, item)
     return apply_query(state)
 end
 

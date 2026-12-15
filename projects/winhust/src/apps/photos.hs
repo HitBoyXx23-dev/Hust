@@ -14,6 +14,10 @@ fn open(state: mut ref PhotoState, path: string) -> result<void, string>
     close(state)
     state.files = native.winhust.fs.image_siblings(path)?
     state.index = native.winhust.fs.find_path(state.files, path)
+    if state.index < 0 or state.index >= state.files.length
+        close(state)
+        return error("The selected photo is no longer in its folder")
+    end
     state.zoom = 0.0
     state.offset_x = 0.0
     state.offset_y = 0.0
@@ -23,9 +27,20 @@ end
 
 fn load_current(state: mut ref PhotoState) -> result<void, string>
     if state.files.length == 0
+        state.generation = state.generation + 1
+        native.winhust.media.cancel_image_requests_before(state.generation)
+        if state.image_handle != none
+            native.winhust.media.release_image(state.image_handle?)
+        end
         state.image_handle = none
+        state.index = 0
         state.loading = false
+        state.error_text = ""
         return ok()
+    end
+
+    if state.index < 0 or state.index >= state.files.length
+        return error("Photo selection is out of range")
     end
 
     state.generation = state.generation + 1
@@ -33,6 +48,10 @@ fn load_current(state: mut ref PhotoState) -> result<void, string>
     state.zoom = 0.0
     state.offset_x = 0.0
     state.offset_y = 0.0
+    if state.image_handle != none
+        native.winhust.media.release_image(state.image_handle?)
+    end
+    state.image_handle = none
 
     path = state.files[state.index]
     native.winhust.media.cancel_image_requests_before(state.generation)
@@ -62,6 +81,10 @@ fn image_failed(state: mut ref PhotoState, generation: u64, message: string)
         return
     end
 
+    if state.image_handle != none
+        native.winhust.media.release_image(state.image_handle?)
+    end
+    state.image_handle = none
     state.loading = false
     state.error_text = message
     native.winhust.window.invalidate_active()
@@ -200,5 +223,10 @@ fn close(state: mut ref PhotoState)
     end
     state.image_handle = none
     state.files = list<string>()
+    state.index = 0
+    state.zoom = 0.0
+    state.offset_x = 0.0
+    state.offset_y = 0.0
     state.loading = false
+    state.error_text = ""
 end

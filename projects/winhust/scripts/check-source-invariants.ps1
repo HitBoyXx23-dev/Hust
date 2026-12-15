@@ -1,0 +1,46 @@
+$ErrorActionPreference = 'Stop'
+
+function Assert-Contains {
+    param([string]$Path, [string]$Text, [string]$Description)
+    $content = Get-Content -LiteralPath $Path -Raw
+    if (-not $content.Contains($Text)) { throw "Source invariant failed: $Description ($Path)" }
+}
+
+function Assert-NotContains {
+    param([string]$Path, [string]$Text, [string]$Description)
+    $content = Get-Content -LiteralPath $Path -Raw
+    if ($content.Contains($Text)) { throw "Source invariant failed: $Description ($Path)" }
+}
+
+$model = 'projects/winhust/src/core/model.hs'
+$library = 'projects/winhust/src/apps/media_library.hs'
+$cache = 'projects/winhust/src/core/thumbnail_cache.hs'
+$photos = 'projects/winhust/src/apps/photos.hs'
+$videos = 'projects/winhust/src/apps/videos.hs'
+$explorer = 'projects/winhust/src/apps/explorer.hs'
+
+Assert-Contains $model 'all_items: list<MediaItem>' 'media library retains an unfiltered source collection'
+Assert-Contains $library 'contains_media_path(state.all_items, item.path)' 'scan batches deduplicate against all discovered items'
+Assert-Contains $library 'filter_library_items(state.all_items, state.query)' 'queries are reapplied to the unfiltered collection'
+Assert-Contains $library 'remove_media_path(state.all_items, path)' 'file removal updates the unfiltered collection'
+Assert-Contains $library 'upsert_media_item(state.all_items, item)' 'file updates update the unfiltered collection'
+Assert-NotContains $library 'filter_library_items(state.items, state.query)' 'query filtering must not destructively filter its own input'
+
+Assert-Contains $cache 'old.pin_count > 0' 'visible thumbnail entries cannot be replaced'
+Assert-Contains $cache 'cache.used_bytes > cache.max_bytes - bytes' 'thumbnail budget check avoids unsigned addition overflow'
+Assert-Contains $cache 'Cannot clear thumbnail cache while visible items are pinned' 'cache clear preserves visible image handles'
+
+Assert-Contains $photos 'Photo selection is out of range' 'photo index is validated before access'
+Assert-Contains $photos 'state.image_handle = none' 'stale image handles are detached during navigation and failures'
+Assert-Contains $photos 'cancel_image_requests_before(state.generation)' 'empty gallery invalidates outstanding decode requests'
+
+Assert-Contains $videos 'state.is_playing = true' 'successful media-ready event records playback state'
+Assert-Contains $videos 'state.position_ms = native.winhust.math.min_u64(position_ms, state.duration_ms)' 'position callbacks are duration-bounded'
+Assert-Contains $videos 'return play(state)' 'looped playback resumes after seeking to the beginning'
+Assert-Contains $videos 'state.volume = next_volume' 'volume state updates only after native success'
+Assert-Contains $videos 'state.subtitle_track = track' 'subtitle selection is committed after native success'
+
+Assert-Contains $explorer 'return navigate(state, entry.path)' 'opening a folder navigates within WinHust'
+Assert-NotContains $explorer 'return native.winhust.shell.open_folder(entry.path)' 'folder activation must not launch a separate Explorer window'
+
+Write-Host 'WinHust Hust-source invariant checks passed.'

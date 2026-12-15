@@ -36,13 +36,21 @@ fn media_ready(state: mut ref VideoState, session: usize, duration_ms: u64) -> r
     end
 
     state.duration_ms = duration_ms
-    state.is_buffering = false
+    state.position_ms = native.winhust.math.min_u64(state.position_ms, duration_ms)
     native.winhust.media.set_volume(session, state.volume)?
+    native.winhust.media.set_muted(session, state.is_muted)?
+    native.winhust.media.set_playback_rate(session, state.playback_rate)?
     native.winhust.media.seek(session, state.position_ms)?
-    return native.winhust.media.play(session)
+    native.winhust.media.play(session)?
+    state.is_buffering = false
+    state.is_playing = true
+    return ok()
 end
 
 fn play(state: mut ref VideoState) -> result<void, string>
+    if state.is_buffering
+        return error("Video is still loading")
+    end
     session = state.session_handle?
     native.winhust.media.play(session)?
     state.is_playing = true
@@ -50,6 +58,9 @@ fn play(state: mut ref VideoState) -> result<void, string>
 end
 
 fn pause(state: mut ref VideoState) -> result<void, string>
+    if state.is_buffering
+        return error("Video is still loading")
+    end
     session = state.session_handle?
     native.winhust.media.pause(session)?
     state.is_playing = false
@@ -73,32 +84,39 @@ end
 
 fn set_volume(state: mut ref VideoState, volume: f64) -> result<void, string>
     session = state.session_handle?
-    state.volume = native.winhust.math.clamp_f64(volume, 0.0, 1.0)
-    return native.winhust.media.set_volume(session, state.volume)
+    next_volume = native.winhust.math.clamp_f64(volume, 0.0, 1.0)
+    native.winhust.media.set_volume(session, next_volume)?
+    state.volume = next_volume
+    return ok()
 end
 
 fn set_muted(state: mut ref VideoState, muted: bool) -> result<void, string>
     session = state.session_handle?
+    native.winhust.media.set_muted(session, muted)?
     state.is_muted = muted
-    return native.winhust.media.set_muted(session, muted)
+    return ok()
 end
 
 fn set_playback_rate(state: mut ref VideoState, rate: f64) -> result<void, string>
     session = state.session_handle?
-    state.playback_rate = native.winhust.math.clamp_f64(rate, 0.25, 4.0)
-    return native.winhust.media.set_playback_rate(session, state.playback_rate)
+    next_rate = native.winhust.math.clamp_f64(rate, 0.25, 4.0)
+    native.winhust.media.set_playback_rate(session, next_rate)?
+    state.playback_rate = next_rate
+    return ok()
 end
 
 fn select_audio(state: mut ref VideoState, track: optional<int>) -> result<void, string>
     session = state.session_handle?
+    native.winhust.media.select_audio(session, track)?
     state.audio_track = track
-    return native.winhust.media.select_audio(session, track)
+    return ok()
 end
 
 fn select_subtitle(state: mut ref VideoState, track: optional<int>) -> result<void, string>
     session = state.session_handle?
+    native.winhust.media.select_subtitle(session, track)?
     state.subtitle_track = track
-    return native.winhust.media.select_subtitle(session, track)
+    return ok()
 end
 
 fn set_fullscreen(state: mut ref VideoState, enabled: bool) -> result<void, string>
@@ -117,8 +135,8 @@ fn on_position(state: mut ref VideoState, session: usize, position_ms: u64)
         return
     end
 
-    state.position_ms = position_ms
-    native.winhust.media.save_position_throttled(state.path, position_ms)
+    state.position_ms = native.winhust.math.min_u64(position_ms, state.duration_ms)
+    native.winhust.media.save_position_throttled(state.path, state.position_ms)
     native.winhust.window.invalidate_active()
 end
 
@@ -136,8 +154,10 @@ fn on_ended(state: mut ref VideoState, session: usize) -> result<void, string>
     end
 
     state.is_playing = false
+    state.position_ms = state.duration_ms
     if state.is_looping
-        return seek(state, 0)
+        seek(state, 0)?
+        return play(state)
     end
     native.winhust.window.invalidate_active()
     return ok()
@@ -164,9 +184,15 @@ fn close(state: mut ref VideoState)
     end
 
     state.session_handle = none
+    state.path = ""
     state.is_playing = false
     state.is_buffering = false
     state.is_fullscreen = false
+    state.is_looping = false
+    state.is_muted = false
+    state.audio_track = none
+    state.subtitle_track = none
     state.duration_ms = 0
     state.position_ms = 0
+    state.error_text = ""
 end

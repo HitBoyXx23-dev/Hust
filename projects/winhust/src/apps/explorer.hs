@@ -51,7 +51,7 @@ fn activate_selected(state: ref ExplorerState) -> result<void, string>
     entry = state.entries[index]
 
     if entry.is_directory
-        return native.winhust.shell.open_folder(entry.path)
+        return navigate(state, entry.path)
     end
 
     return native.winhust.shell.open_file(entry.path)

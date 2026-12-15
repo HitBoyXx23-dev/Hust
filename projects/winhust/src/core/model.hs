@@ -54,6 +54,7 @@ end
 
 struct MediaLibraryState
     roots: list<string>
+    all_items: list<MediaItem>
     items: list<MediaItem>
     query: string
     selected_path: string

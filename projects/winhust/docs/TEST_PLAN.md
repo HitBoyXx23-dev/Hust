@@ -5,6 +5,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 ## Explorer
 
 - Open a drive, known folder, nested folder, UNC path, and Unicode/long path.
+- Double-clicking a directory navigates inside WinHust rather than launching a second Explorer window.
 - Navigate back, forward, parent, and direct path entry.
 - Open multiple tabs and restore the selected tab after closing another.
 - Sort by name, type, size, and modified date in both directions.
@@ -25,6 +26,8 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Navigate previous/next, first/last, drag-and-drop, and slideshow.
 - Delete to Recycle Bin, cancel deletion, and handle a file disappearing during decode.
 - Start rapid navigation while decoding; an old generation must never replace the current image.
+- Delete the final photo while it is loading; late decode callbacks must be invalidated and the old image handle released.
+- Fail a decode after navigating; the previous image must not remain attached to the new selection.
 - Open a very large image and confirm bounded memory, cancellation, and correct error handling.
 - Close the window during a decode; no stale window handle or leaked image buffer may be used.
 
@@ -32,6 +35,9 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 
 - Open supported MP4, MOV, WMV, AVI, MKV, and WebM samples where Windows codecs permit.
 - Verify play, pause, seek, volume, mute, playback speed, fullscreen, and loop.
+- Verify restored position is clamped to the media duration and successful playback updates the playing state.
+- Verify failed native controls do not update the UI state as if the operation succeeded.
+- Verify looping seeks to zero and resumes playback after the end event.
 - Verify audio and subtitle track selection where exposed by the source.
 - Test hardware decode and software fallback.
 - Test missing codec, unsupported stream, corrupt file, device removal, and media-session failure.
@@ -41,10 +47,14 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 ## Media library and thumbnails
 
 - Add/remove roots, cancel scans, and restart scans.
+- Change and clear the search query while scan batches are still arriving; every discovered item must remain available from the unfiltered source collection.
 - Deliver batches out of order and verify stale generations are ignored.
+- Remove and update files while a query is active; the visible results and source collection must both remain consistent.
 - Update/remove files through directory change notifications.
 - Verify duplicate paths are not inserted.
 - Verify thumbnail cache stays within its byte budget.
+- Reject replacement or clearing of pinned thumbnails without releasing handles still used by visible items.
+- Verify byte-budget arithmetic cannot overflow and unpinned entries are evicted before insertion.
 - Verify visible thumbnails remain pinned while off-screen thumbnails are evicted.
 - Verify cache entries are invalidated when file size or modified time changes.
 
