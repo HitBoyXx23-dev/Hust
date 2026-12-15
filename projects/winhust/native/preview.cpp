@@ -23,6 +23,7 @@
 #include <memory>
 #include <cwchar>
 #include <utility>
+#include <initializer_list>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -318,8 +319,10 @@ static std::wstring readMetadataString(IWICMetadataQueryReader* reader,const wch
         else if(value.vt==VT_LPSTR && value.pszVal) {
             const int length=MultiByteToWideChar(CP_ACP,0,value.pszVal,-1,nullptr,0);
             if(length>1) {
-                result.resize((size_t)length-1);
-                MultiByteToWideChar(CP_ACP,0,value.pszVal,-1,result.data(),length);
+                result.resize((size_t)length);
+                const int written=MultiByteToWideChar(CP_ACP,0,value.pszVal,-1,result.data(),length);
+                if(written>0) result.resize((size_t)(written-1));
+                else result.clear();
             }
         }
     }
