@@ -43,7 +43,7 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 
 ## Current status
 
-A working **Windows x64 native preview executable** is produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The latest successful build is available from [this GitHub Actions run](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49603206267), or download the [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49603206267/artifacts/16909592516).
+A working **Windows x64 native preview executable** is produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The latest successful build is available from [this GitHub Actions run](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49612791837), or download the [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49612791837/artifacts/16913028875).
 
 The preview currently includes:
 
