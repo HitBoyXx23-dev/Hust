@@ -1,0 +1,35 @@
+name: WinHust native preview
+on:
+  workflow_dispatch:
+  push:
+    branches: [winhust/bootstrap]
+    paths:
+      - 'projects/winhust/native/**'
+      - '.github/workflows/winhust-preview.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native preview
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          mkdir dist
+          cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process ./dist/WinHust.exe -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $p.Refresh()
+            if ($p.HasExited -or $p.MainWindowHandle -eq 0) { throw "Preview did not open a window" }
+          } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id } }
+          Copy-Item projects/winhust/CONTINUE.md dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinHust-Windows-x64-preview
+          path: dist/
