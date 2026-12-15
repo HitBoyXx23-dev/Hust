@@ -4,7 +4,7 @@ on:
   push:
     branches: [winhust/bootstrap]
     paths:
-      - 'projects/winhust/native/**'
+      - 'projects/winhust/native/preview.cpp'
       - 'projects/winhust/src/**'
       - 'projects/winhust/scripts/**'
       - '.github/workflows/winhust-preview.yml'
