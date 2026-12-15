@@ -21,7 +21,11 @@ A PowerShell static source-invariant check runs in CI. It is a regression guard 
 
 ## Current Windows preview
 
-The native Win32 x64 preview is built by GitHub Actions. It currently includes:
+The native Win32 x64 preview is built by GitHub Actions. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49601404923
+
+Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49601404923/artifacts/16908034470
+
+It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, and Back/Forward history state.
 - New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
 - Standard shortcuts: Ctrl+A select all, Ctrl+C/X/V file copy/cut/paste, Ctrl+L address bar, Ctrl+F search, Ctrl+1/2/3 file filters, F2 rename, F5 refresh, F6 slideshow, Delete recycle, Enter open, Backspace Up, and Alt+Left/Right history.
