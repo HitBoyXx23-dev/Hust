@@ -29,6 +29,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify EXIF orientations 1 through 8, including mirrored images.
 - Verify transparent pixels are composited correctly on the viewer background.
 - Verify fit, 100%, cursor-centered wheel zoom, pan, clockwise/counterclockwise rotation, and resize.
+- Verify both 90-degree rotation directions preserve every pixel and correctly swap image dimensions.
 - Navigate previous/next, first/last, drag-and-drop, and slideshow.
 - Left/Right navigate between images while a photo is previewed, skipping non-image files; the same keys seek during video playback.
 - A slideshow with fewer than two images must not repeatedly decode the same image and must stop if the gallery shrinks below two items.

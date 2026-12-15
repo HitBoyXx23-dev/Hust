@@ -79,5 +79,8 @@ Assert-Contains $preview 'findAdjacentPhotoIndex' 'photo navigation skips non-im
 Assert-Contains $preview 'navigateAdjacentPhoto(-1)' 'left arrow navigates to the previous photo'
 Assert-Contains $preview 'navigateAdjacentPhoto(1)' 'right arrow navigates to the next photo'
 Assert-Contains $preview 'runPhotoNavigationSelfTest' 'adjacent photo navigation has edge-case smoke tests'
+Assert-Contains $preview 'rotateImageCounterclockwise' 'counterclockwise rotation is implemented'
+Assert-Contains $preview 'CMD_ROTATE_CCW' 'counterclockwise rotation is available from the View menu'
+Assert-Contains $preview 'runPhotoTransformSelfTest' 'both photo rotation directions have pixel-level tests'
 
 Write-Host 'WinHust Hust-source invariant checks passed.'

@@ -53,7 +53,7 @@ static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHO
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
-static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334;
+static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
 static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -855,6 +855,23 @@ static void rotateImageClockwise() {
     InvalidateRect(g_preview,nullptr,TRUE);
     statusText(L"Rotated photo 90 degrees clockwise");
 }
+static void rotateImageCounterclockwise() {
+    if(g_pixels.empty() || !g_imageWidth || !g_imageHeight) return;
+    const UINT oldW=g_imageWidth, oldH=g_imageHeight;
+    std::vector<BYTE> rotated((size_t)oldW*(size_t)oldH*4);
+    for(UINT y=0;y<oldH;y++) for(UINT x=0;x<oldW;x++) {
+        const size_t from=((size_t)y*oldW+x)*4;
+        const UINT nx=y, ny=oldW-1-x;
+        const size_t to=((size_t)ny*oldH+nx)*4;
+        rotated[to]=g_pixels[from]; rotated[to+1]=g_pixels[from+1];
+        rotated[to+2]=g_pixels[from+2]; rotated[to+3]=g_pixels[from+3];
+    }
+    g_pixels=std::move(rotated);
+    g_imageWidth=oldH; g_imageHeight=oldW;
+    g_zoom=1.0; g_panX=0.0; g_panY=0.0;
+    InvalidateRect(g_preview,nullptr,TRUE);
+    statusText(L"Rotated photo 90 degrees counterclockwise");
+}
 static void stopSlideshow() {
     if(g_main) KillTimer(g_main,TIMER_SLIDESHOW);
     g_slideshow=false;
@@ -1120,6 +1137,7 @@ static bool handleShortcut(WPARAM key) {
     if(key==VK_RETURN) { openSelected(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
+    if(key=='R' && shift) { rotateImageCounterclockwise(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
     if(key=='+' || key==VK_ADD) { zoomBy(1.25); return true; }
     if(key=='-' || key==VK_SUBTRACT) { zoomBy(0.8); return true; }
@@ -1535,6 +1553,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_STRING,CMD_FIT,L"Fit to window\t0");
         AppendMenuW(view,MF_STRING,CMD_ACTUAL,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,CMD_ROTATE,L"Rotate clockwise\tR");
+        AppendMenuW(view,MF_STRING,CMD_ROTATE_CCW,L"Rotate counterclockwise\tShift+R");
         AppendMenuW(view,MF_STRING,CMD_SLIDESHOW,L"Start / Stop slideshow\tF6");
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);
         AppendMenuW(view,MF_STRING,CMD_VIEW_DETAILS,L"Details view");
@@ -1777,6 +1796,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_FIT) fitImage();
         else if(id==CMD_ACTUAL) actualImageSize();
         else if(id==CMD_ROTATE) rotateImageClockwise();
+        else if(id==CMD_ROTATE_CCW) rotateImageCounterclockwise();
         else if(id==CMD_SLIDESHOW) toggleSlideshow();
         else if(id==CMD_VIEW_DETAILS) setThumbnailView(false);
         else if(id==CMD_VIEW_THUMBNAILS) setThumbnailView(true);
@@ -1918,6 +1938,24 @@ static int runFileOpsSelfTest() {
     fs::remove_all(folder);
     return 0;
 }
+static int runPhotoTransformSelfTest() {
+    const std::vector<BYTE> original={
+        1,2,3,4, 5,6,7,8,
+        9,10,11,12, 13,14,15,16,
+        17,18,19,20, 21,22,23,24
+    };
+    const std::vector<BYTE> clockwise={
+        17,18,19,20, 9,10,11,12, 1,2,3,4,
+        21,22,23,24, 13,14,15,16, 5,6,7,8
+    };
+    g_pixels=original; g_imageWidth=2; g_imageHeight=3;
+    rotateImageClockwise();
+    if(g_imageWidth!=3 || g_imageHeight!=2 || g_pixels!=clockwise) return 1;
+    rotateImageCounterclockwise();
+    const bool restored=g_imageWidth==2 && g_imageHeight==3 && g_pixels==original;
+    g_pixels.clear(); g_imageWidth=0; g_imageHeight=0;
+    return restored?0:2;
+}
 static int runPhotoNavigationSelfTest() {
     g_entries.clear();
     ScanEntry first; first.path=fs::path(L"C:\\photos\\first.jpg");
@@ -1994,6 +2032,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--thumbnail-test")==0) { int result=runThumbnailSelfTest(fs::path(argv[2])); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--controls-test")==0) { int result=runControlsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--photo-nav-test")==0) { int result=runPhotoNavigationSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--photo-transform-test")==0) { int result=runPhotoTransformSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);

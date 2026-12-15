@@ -37,7 +37,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Native file Cut/Copy/Paste using CF_HDROP and Preferred DropEffect clipboard formats, supporting multi-selection.
 - Dark file-list styling and keyboard shortcuts for photo zoom/rotate/slideshow and video playback.
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
-- Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise rotation, Left/Right previous/next image navigation, slideshow, and EXIF camera/date metadata in the status bar.
+- Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise and counterclockwise rotation, Left/Right previous/next image navigation, slideshow, and EXIF camera/date metadata in the status bar.
 - Media Foundation MFPlay video playback in the preview pane with seek, volume, Play/Pause, Stop, and arrow-key controls, subject to installed codecs.
 - Context menu for Open, Rename, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
 
