@@ -384,7 +384,7 @@ static void openSelected() {
 static void recycleSelected() {
     LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
     if(index<0||(size_t)index>=g_entries.size()) return;
-    const fs::path path=g_entries[(size_t)index];
+    const fs::path path=g_entries[(size_t)index].path;
     std::wstring prompt=L"Move this item to the Recycle Bin?\n\n"+path.filename().wstring();
     if(MessageBoxW(g_main,prompt.c_str(),L"WinHust",MB_YESNO|MB_ICONWARNING)!=IDYES) return;
     std::wstring from=path.wstring(); from.push_back(L'\0'); from.push_back(L'\0');
