@@ -1392,6 +1392,7 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_LBUTTONDOWN) SetFocus(w);
     if(m==WM_KEYDOWN) {
         if(a==VK_LEFT) { seekVideoRelative(-5); return 0; }
         if(a==VK_RIGHT) { seekVideoRelative(5); return 0; }
@@ -1496,7 +1497,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             ListView_InsertColumn(g_list,i,&column);
         }
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
-        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,152,500,410,w,nullptr,g_instance,nullptr);
+        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP,400,152,500,410,w,nullptr,g_instance,nullptr);
         g_seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,400,566,260,28,w,controlId(ID_SEEK),g_instance,nullptr);
         SendMessageW(g_seek,TBM_SETRANGE,TRUE,MAKELONG(0,1000));
         g_playPause=CreateWindowW(L"BUTTON",L"Play",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,665,566,58,28,w,controlId(ID_PLAY_PAUSE),g_instance,nullptr);
