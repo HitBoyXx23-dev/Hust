@@ -2507,7 +2507,7 @@ static int runDirectoryWatchSelfTest() {
     if(!initialScan) {
         DestroyWindow(window); fs::remove_all(folder); return 4;
     }
-    if(!sameNavigationPath(g_directoryWatchPath,folder)) {
+    if(g_directoryWatchPath.empty() || g_directoryWatchPath!=g_current) {
         DestroyWindow(window); fs::remove_all(folder); return 7;
     }
     HANDLE file=CreateFileW(created.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
