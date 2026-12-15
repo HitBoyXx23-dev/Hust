@@ -33,7 +33,7 @@ The Windows conversion workflow completed successfully:
 
 This proves only that the translator emitted files. It does not mean those files compile. Generated source is a review artifact and must not be copied into the product without manual conversion.
 
-Latest audit run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49541170243
+Workflow history and artifacts: https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-port.yml
 
 ## What does not exist yet
 

@@ -6,7 +6,8 @@ on:
     branches:
       - winhust/bootstrap
     paths:
-      - "projects/winhust/**"
+      - "projects/winhust/scripts/convert-winrust.ps1"
+      - "projects/winhust/docs/CONVERSION_AUDIT.md"
       - ".github/workflows/winhust-port.yml"
       - "bin/HustInterpreter.exe"
 
