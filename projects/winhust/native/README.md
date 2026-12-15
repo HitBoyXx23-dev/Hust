@@ -33,7 +33,7 @@ The GitHub Actions workflow `.github/workflows/winhust-preview.yml` builds x64 `
 
 ## Next steps
 
-1. Verify asynchronous WIC image previews and Media Foundation playback on Windows 10 and 11.
+1. Verify asynchronous WIC image preview with EXIF orientation handlings and Media Foundation playback on Windows 10 and 11.
 2. Move directory enumeration and thumbnail generation to cancellable workers.
 3. Add virtualized details view, tabs, breadcrumbs, file-operation progress, and rename.
 4. Add photo zoom/rotate/slideshow and media-library roots.

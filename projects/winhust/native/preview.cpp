@@ -94,6 +94,7 @@ static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UI
     IWICBitmapDecoder* decoder=nullptr;
     IWICBitmapFrameDecode* frame=nullptr;
     IWICFormatConverter* converter=nullptr;
+    IWICBitmapFlipRotator* rotator=nullptr;
     HRESULT hr=CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&factory));
     if(SUCCEEDED(hr)) hr=factory->CreateDecoderFromFilename(path.c_str(),nullptr,GENERIC_READ,
@@ -102,13 +103,44 @@ static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UI
     if(SUCCEEDED(hr)) hr=factory->CreateFormatConverter(&converter);
     if(SUCCEEDED(hr)) hr=converter->Initialize(frame,GUID_WICPixelFormat32bppBGRA,
                                 WICBitmapDitherTypeNone,nullptr,0.0,WICBitmapPaletteTypeCustom);
-    if(SUCCEEDED(hr)) hr=converter->GetSize(&width,&height);
+
+    WICBitmapTransformOptions orientation=WICBitmapTransformRotate0;
+    IWICMetadataQueryReader* metadata=nullptr;
+    if(SUCCEEDED(hr) && SUCCEEDED(frame->GetMetadataQueryReader(&metadata)) && metadata) {
+        PROPVARIANT value; PropVariantInit(&value);
+        if(SUCCEEDED(metadata->GetMetadataByName(L"/app1/ifd/{ushort=274}",&value))) {
+            unsigned int exif=0;
+            if(value.vt==VT_UI2) exif=value.uiVal;
+            else if(value.vt==VT_UI4) exif=value.ulVal;
+            switch(exif) {
+                case 2: orientation=WICBitmapTransformFlipHorizontal; break;
+                case 3: orientation=WICBitmapTransformRotate180; break;
+                case 4: orientation=WICBitmapTransformFlipVertical; break;
+                case 5: orientation=(WICBitmapTransformOptions)(WICBitmapTransformRotate90|WICBitmapTransformFlipHorizontal); break;
+                case 6: orientation=WICBitmapTransformRotate90; break;
+                case 7: orientation=(WICBitmapTransformOptions)(WICBitmapTransformRotate270|WICBitmapTransformFlipHorizontal); break;
+                case 8: orientation=WICBitmapTransformRotate270; break;
+                default: break;
+            }
+        }
+        PropVariantClear(&value);
+        metadata->Release();
+    }
+    IWICBitmapSource* pixels=converter;
+    if(SUCCEEDED(hr) && orientation!=WICBitmapTransformRotate0) {
+        hr=factory->CreateBitmapFlipRotator(&rotator);
+        if(SUCCEEDED(hr)) hr=rotator->Initialize(converter,orientation);
+        if(SUCCEEDED(hr)) pixels=rotator;
+    }
+    if(SUCCEEDED(hr)) hr=pixels->GetSize(&width,&height);
     if(SUCCEEDED(hr) && (width==0||height==0||width>30000||height>30000||
                          (uint64_t)width*height*4>512ull*1024*1024)) hr=E_OUTOFMEMORY;
     if(SUCCEEDED(hr)) {
-        decoded.resize((size_t)width*(size_t)height*4);
-        hr=converter->CopyPixels(nullptr,width*4,(UINT)decoded.size(),decoded.data());
+        try { decoded.resize((size_t)width*(size_t)height*4); }
+        catch(const std::bad_alloc&) { hr=E_OUTOFMEMORY; }
     }
+    if(SUCCEEDED(hr)) hr=pixels->CopyPixels(nullptr,width*4,(UINT)decoded.size(),decoded.data());
+    if(rotator) rotator->Release();
     if(converter) converter->Release();
     if(frame) frame->Release();
     if(decoder) decoder->Release();
