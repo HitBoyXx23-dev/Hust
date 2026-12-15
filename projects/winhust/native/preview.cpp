@@ -2,6 +2,7 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -40,7 +41,7 @@ std::vector<BYTE> g_pixels;
 UINT g_imageWidth=0, g_imageHeight=0;
 std::wstring g_previewText=L"Select a photo or video to preview";
 IMFPMediaPlayer* g_player=nullptr;
-bool g_comReady=false, g_mfReady=false, g_videoPlaying=false;
+bool g_comReady=false, g_mfReady=false, g_videoPlaying=false, g_videoLoaded=false;
 double g_zoom=1.0, g_panX=0.0, g_panY=0.0;
 bool g_dragging=false;
 POINT g_dragPoint{};
@@ -63,7 +64,7 @@ static bool videoExt(const std::wstring& e) {
 static void statusText(const std::wstring& s) { if(g_status) SetWindowTextW(g_status,s.c_str()); }
 static void stopPlayer() {
     if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
-    g_videoPlaying=false;
+    g_videoPlaying=false; g_videoLoaded=false;
 }
 static void clearPreview(const std::wstring& text) {
     stopPlayer();
@@ -182,7 +183,7 @@ public:
             auto* created=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(event);
             if(created->pMediaItem) g_player->SetMediaItem(created->pMediaItem);
         } else if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_SET) {
-            if(SUCCEEDED(g_player->Play())) g_videoPlaying=true;
+            if(SUCCEEDED(g_player->Play())) { g_videoPlaying=true; g_videoLoaded=true; if(g_preview) InvalidateRect(g_preview,nullptr,TRUE); }
         }
     }
 };
@@ -287,7 +288,7 @@ static bool playVideo(const fs::path& path) {
     } else {
         g_player->Stop();
         g_player->ClearMediaItem();
-        g_videoPlaying=false;
+        g_videoPlaying=false; g_videoLoaded=false;
     }
     HRESULT hr=g_player->CreateMediaItemFromURL(path.c_str(),TRUE,0,nullptr);
     if(FAILED(hr)) {
@@ -352,7 +353,7 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         zoomAt(factor,pt.x,pt.y); return 0;
     }
     if(m==WM_LBUTTONDOWN && !g_pixels.empty() && g_zoom>1.0) {
-        g_dragging=true; g_dragPoint={GET_X_LPARAM(b),GET_Y_LPARAM(b)}; SetCapture(w); return 0;
+        g_dragging=true; g_dragPoint={GET_X_LPARAM(b),GET_Y_LPARAM(b)}; SetCapture(w); SetFocus(w); return 0;
     }
     if(m==WM_MOUSEMOVE && g_dragging) {
         POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
@@ -361,6 +362,7 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     }
     if(m==WM_LBUTTONUP && g_dragging) { g_dragging=false; ReleaseCapture(); return 0; }
     if(m==WM_PAINT) {
+        if(g_videoLoaded) return DefWindowProcW(w,m,a,b);
         PAINTSTRUCT ps; HDC dc=BeginPaint(w,&ps);
         RECT rc; GetClientRect(w,&rc);
         HBRUSH bg=CreateSolidBrush(RGB(18,18,18)); FillRect(dc,&rc,bg); DeleteObject(bg);
@@ -401,10 +403,10 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         const wchar_t* names[]={L"Files",L"Photos",L"Videos",L"Up",L"Open",L"Recycle",L"Copy path"};
         const int ids[]={ID_FILES,ID_PHOTOS,ID_VIDEOS,ID_UP,ID_OPEN,ID_DELETE,ID_COPY};
         for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,(HMENU)(INT_PTR)ids[i],g_instance,nullptr);
-        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)ID_ADDRESS,g_instance,nullptr);
+        g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,(HMENU)(INT_PTR)ID_ADDRESS,g_instance,nullptr);
         CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,(HMENU)(INT_PTR)ID_GO,g_instance,nullptr);
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,(HMENU)(INT_PTR)ID_SEARCH,g_instance,nullptr);
-        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,(HMENU)ID_LIST,g_instance,nullptr);
+        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,(HMENU)(INT_PTR)ID_LIST,g_instance,nullptr);
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
