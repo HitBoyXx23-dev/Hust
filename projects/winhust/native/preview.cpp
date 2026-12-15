@@ -779,6 +779,7 @@ static void stopDirectoryWatch() {
     ++g_directoryWatchGeneration;
     if(g_directoryWatchStop) SetEvent(g_directoryWatchStop);
     if(g_directoryWatchThread.joinable()) g_directoryWatchThread.join();
+    if(g_directoryWatchStop) CloseHandle(g_directoryWatchStop);
     g_directoryWatchStop=nullptr;
     g_directoryWatchPath.clear();
     if(g_main) KillTimer(g_main,TIMER_DIRECTORY_DEBOUNCE);
@@ -810,7 +811,6 @@ static void startDirectoryWatch(const fs::path& folder) {
                 if(!FindNextChangeNotification(change)) break;
             }
             FindCloseChangeNotification(change);
-            CloseHandle(stop);
         });
     } catch(...) {
         FindCloseChangeNotification(change);
