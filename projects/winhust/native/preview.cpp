@@ -53,7 +53,7 @@ static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHO
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
-static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336;
+static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336, CMD_SHOW_HIDDEN=337;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
 static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -66,7 +66,7 @@ static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr;
 HWND g_seek=nullptr, g_playPause=nullptr, g_stop=nullptr, g_volume=nullptr, g_speed=nullptr;
-HMENU g_playbackMenu=nullptr;
+HMENU g_playbackMenu=nullptr, g_viewMenu=nullptr;
 static constexpr float g_videoRates[]={0.5f,0.75f,1.0f,1.25f,1.5f,2.0f};
 static const wchar_t* g_videoRateLabels[]={L"0.5x",L"0.75x",L"1x",L"1.25x",L"1.5x",L"2x"};
 static constexpr int g_videoRateCount=6;
@@ -84,7 +84,7 @@ struct ScanEntry {
     bool isDirectory=false, hasSize=false, hasModified=false;
 };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
-struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; std::vector<fs::path> selectedPaths; fs::path focusedPath; int mode=0, sortColumn=SORT_NAME; std::wstring search; bool thumbnails=false, sortAscending=true; };
+struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; std::vector<fs::path> selectedPaths; fs::path focusedPath; int mode=0, sortColumn=SORT_NAME; std::wstring search; bool thumbnails=false, sortAscending=true, showHidden=false; };
 struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::wstring camera,dateTaken; std::vector<BYTE> pixels; };
 struct ThumbnailResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; HBITMAP bitmap=nullptr; };
 fs::path g_current;
@@ -107,7 +107,7 @@ std::unordered_set<std::wstring> g_thumbnailPending,g_thumbnailFailed;
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
 int g_sortColumn=SORT_NAME;
-bool g_sortAscending=true;
+bool g_sortAscending=true, g_showHidden=false;
 std::wstring g_searchText;
 std::vector<BYTE> g_pixels;
 UINT g_imageWidth=0, g_imageHeight=0;
@@ -638,6 +638,9 @@ static void navigateAdjacentPhoto(int direction) {
     ListView_EnsureVisible(g_list,next,FALSE);
     showSelection();
 }
+static bool includeFileByHiddenSetting(DWORD attributes,bool showHidden) {
+    return showHidden || (attributes&FILE_ATTRIBUTE_HIDDEN)==0;
+}
 static void refresh(fs::path p,bool captureSelection=true) {
     stopSlideshow();
     std::error_code ec;
@@ -647,7 +650,7 @@ static void refresh(fs::path p,bool captureSelection=true) {
     const bool folderChanged=normalized!=g_current;
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
-        const bool filterChanged=tab.mode!=g_mode || tab.search!=g_searchText;
+        const bool filterChanged=tab.mode!=g_mode || tab.search!=g_searchText || tab.showHidden!=g_showHidden;
         if(captureSelection && !folderChanged && !filterChanged) {
             tab.selectedPaths=selectedPaths();
             const int focused=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
@@ -662,7 +665,7 @@ static void refresh(fs::path p,bool captureSelection=true) {
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
         tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
-        tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
+        tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending; tab.showHidden=g_showHidden;
         tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
         updateTabLabel();
     }
@@ -677,10 +680,11 @@ static void refresh(fs::path p,bool captureSelection=true) {
     const std::wstring query=lower(g_searchText);
     const int sortColumn=g_sortColumn;
     const bool sortAscending=g_sortAscending;
+    const bool showHidden=g_showHidden;
     const HWND target=g_main;
     statusText(L"Scanning folder...");
     try {
-        std::thread([generation,folder,mode,query,sortColumn,sortAscending,target]() {
+        std::thread([generation,folder,mode,query,sortColumn,sortAscending,showHidden,target]() {
             auto result=std::make_unique<ScanResult>();
             result->generation=generation;
             std::error_code error;
@@ -702,7 +706,9 @@ static void refresh(fs::path p,bool captureSelection=true) {
                 entry.isDirectory=dir;
                 entry.type=dir?L"File folder":(ext.empty()?L"File":lower(ext.substr(1))+L" file");
                 WIN32_FILE_ATTRIBUTE_DATA attributes{};
-                if(GetFileAttributesExW(q.c_str(),GetFileExInfoStandard,&attributes)) {
+                const bool haveAttributes=GetFileAttributesExW(q.c_str(),GetFileExInfoStandard,&attributes)!=FALSE;
+                if(haveAttributes && !includeFileByHiddenSetting(attributes.dwFileAttributes,showHidden)) continue;
+                if(haveAttributes) {
                     entry.modified=attributes.ftLastWriteTime;
                     entry.hasModified=true;
                     entry.modifiedText=formatModified(entry.modified);
@@ -1033,6 +1039,15 @@ static void toggleVideoMute() {
     }
     updatePlaybackControls();
 }
+static void updateHiddenMenuCheck() {
+    if(g_viewMenu)
+        CheckMenuItem(g_viewMenu,CMD_SHOW_HIDDEN,MF_BYCOMMAND|(g_showHidden?MF_CHECKED:MF_UNCHECKED));
+}
+static void toggleHiddenItems() {
+    g_showHidden=!g_showHidden;
+    updateHiddenMenuCheck();
+    refresh(g_current);
+}
 static void toggleVideoLoop() {
     g_videoLoop=!g_videoLoop;
     if(g_playbackMenu)
@@ -1154,7 +1169,7 @@ static void saveActiveTab() {
     if(g_activeTab<0 || (size_t)g_activeTab>=g_tabs.size()) return;
     TabState& tab=g_tabs[(size_t)g_activeTab];
     tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
-    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
+    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending; tab.showHidden=g_showHidden;
     tab.selectedPaths=selectedPaths();
     const int focused=ListView_GetNextItem(g_list,-1,LVNI_FOCUSED);
     tab.focusedPath=(focused>=0 && (size_t)focused<g_entries.size())?g_entries[(size_t)focused].path:fs::path();
@@ -1170,6 +1185,8 @@ static void restoreTab(int index) {
     g_searchText=tab.search;
     g_sortColumn=tab.sortColumn;
     g_sortAscending=tab.sortAscending;
+    g_showHidden=tab.showHidden;
+    updateHiddenMenuCheck();
     setThumbnailView(tab.thumbnails);
     g_backHistory=tab.backHistory;
     g_forwardHistory=tab.forwardHistory;
@@ -1188,7 +1205,7 @@ static void switchTab(int index) {
 static void createTab() {
     saveActiveTab();
     TabState tab; tab.path=g_current; tab.mode=0; tab.search=L"";
-    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending;
+    tab.sortColumn=g_sortColumn; tab.sortAscending=g_sortAscending; tab.showHidden=g_showHidden;
     g_tabs.push_back(std::move(tab));
     const int index=(int)g_tabs.size()-1;
     std::wstring label=g_tabs[(size_t)index].path.filename().wstring();
@@ -1225,6 +1242,7 @@ static bool handleShortcut(WPARAM key) {
     const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
     const bool alt=(GetKeyState(VK_MENU)&0x8000)!=0;
     if(key=='T' && control) { createTab(); return true; }
+    if(key=='H' && control) { toggleHiddenItems(); return true; }
     if(key=='W' && control) { closeTab(); return true; }
     if(key=='A' && control) { ListView_SetItemState(g_list,-1,LVIS_SELECTED,LVIS_SELECTED); return true; }
     if(key=='C' && control) { copySelectedFiles(false); return true; }
@@ -1683,7 +1701,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_CREATE: {
         g_main=w;
         HMENU bar=CreateMenu(); HMENU file=CreatePopupMenu(); HMENU edit=CreatePopupMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
-        g_playbackMenu=playback;
+        g_playbackMenu=playback; g_viewMenu=view;
         AppendMenuW(file,MF_STRING,CMD_NEW_TAB,L"New tab\tCtrl+T");
         AppendMenuW(file,MF_STRING,CMD_CLOSE_TAB,L"Close tab\tCtrl+W");
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
@@ -1712,6 +1730,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_SEPARATOR,0,nullptr);
         AppendMenuW(view,MF_STRING,CMD_VIEW_DETAILS,L"Details view");
         AppendMenuW(view,MF_STRING,CMD_VIEW_THUMBNAILS,L"Photo thumbnails");
+        AppendMenuW(view,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(view,MF_STRING|MF_UNCHECKED,CMD_SHOW_HIDDEN,L"Show hidden items\tCtrl+H");
         AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
         AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
         AppendMenuW(playback,MF_STRING,CMD_MUTE,L"Toggle mute\tM");
@@ -1997,6 +2017,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_COPY_TO||id==ID_COPY_TO) copyMoveSelected(false);
         else if(id==CMD_MOVE_TO||id==ID_MOVE_TO) copyMoveSelected(true);
         else if(id==CMD_PROPERTIES) showProperties();
+        else if(id==CMD_SHOW_HIDDEN) toggleHiddenItems();
         else if(id==CMD_CUT) copySelectedFiles(true);
         else if(id==CMD_COPY_FILES) copySelectedFiles(false);
         else if(id==CMD_PASTE) pasteFiles();
@@ -2032,7 +2053,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         ++g_scanGeneration; ++g_imageGeneration;
         stopPlayer();
         if(g_thumbnailList) { if(g_list) ListView_SetImageList(g_list,nullptr,LVSIL_NORMAL); ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
-        g_playbackMenu=nullptr;
+        g_playbackMenu=nullptr; g_viewMenu=nullptr;
         g_thumbnailCache.clear(); g_thumbnailLru.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }
@@ -2094,17 +2115,17 @@ static int runTabsSelfTest() {
     if(ListView_GetNextItem(g_list,-1,LVNI_FOCUSED)<0) {
         DestroyWindow(window); return 15;
     }
-    g_sortColumn=SORT_SIZE; g_sortAscending=false;
+    g_sortColumn=SORT_SIZE; g_sortAscending=false; g_showHidden=true;
     switchTab(0);
     if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty() ||
-       g_sortColumn!=SORT_NAME || !g_sortAscending) {
+       g_sortColumn!=SORT_NAME || !g_sortAscending || g_showHidden) {
         DestroyWindow(window); return 5;
     }
     switchTab(1);
     if(g_activeTab!=1 || g_current!=parent || g_mode!=2 ||
        g_searchText!=L"tab-test-filter" || g_backHistory.size()!=1 ||
        g_backHistory.front()!=firstPath || g_sortColumn!=SORT_SIZE || g_sortAscending ||
-       g_tabs[1].selectedPaths.size()!=2 || g_tabs[1].focusedPath!=primaryBeforeSort) {
+       !g_showHidden || g_tabs[1].selectedPaths.size()!=2 || g_tabs[1].focusedPath!=primaryBeforeSort) {
         DestroyWindow(window); return 6;
     }
     g_entries.clear();
@@ -2121,7 +2142,7 @@ static int runTabsSelfTest() {
         DestroyWindow(window); return 16;
     }
     closeTab();
-    if(g_tabs.size()!=1 || g_activeTab!=0 || g_current!=firstPath) {
+    if(g_tabs.size()!=1 || g_activeTab!=0 || g_current!=firstPath || g_showHidden) {
         DestroyWindow(window); return 7;
     }
     DestroyWindow(window);
@@ -2170,6 +2191,11 @@ static int runFileOpsSelfTest() {
     if(resolvePropertiesTarget({renamed,created},folder,propertiesTarget,propertiesError) ||
        propertiesError.empty()) {
         fs::remove_all(folder); return 13;
+    }
+    if(!includeFileByHiddenSetting(FILE_ATTRIBUTE_NORMAL,false) ||
+       includeFileByHiddenSetting(FILE_ATTRIBUTE_HIDDEN,false) ||
+       !includeFileByHiddenSetting(FILE_ATTRIBUTE_HIDDEN,true)) {
+        fs::remove_all(folder); return 14;
     }
     fs::remove_all(folder);
     return 0;
