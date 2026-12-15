@@ -48,7 +48,7 @@ static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
 static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
 static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)); }
-static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311, CMD_MUTE=312;
+static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311, CMD_MUTE=312, CMD_LOOP=313;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
@@ -59,17 +59,19 @@ static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_PLAYER_FAILED=WM_APP+11;
+static constexpr UINT WM_PLAYER_ENDED=WM_APP+12;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr;
 HWND g_seek=nullptr, g_playPause=nullptr, g_stop=nullptr, g_volume=nullptr, g_speed=nullptr;
+HMENU g_playbackMenu=nullptr;
 static constexpr float g_videoRates[]={0.5f,0.75f,1.0f,1.25f,1.5f,2.0f};
 static const wchar_t* g_videoRateLabels[]={L"0.5x",L"0.75x",L"1x",L"1.25x",L"1.5x",L"2x"};
 static constexpr int g_videoRateCount=6;
 int g_videoRateIndex=2;
-bool g_videoMuted=false;
+bool g_videoMuted=false, g_videoLoop=false;
 std::wstring g_playbackError;
 HIMAGELIST g_thumbnailList=nullptr;
 bool g_thumbnailView=false;
@@ -739,6 +741,8 @@ public:
                 if(SUCCEEDED(hr)) PostMessageW(g_main,WM_PLAYER_READY,(WPARAM)generation,0);
                 else PostMessageW(g_main,WM_PLAYER_FAILED,(WPARAM)generation,(LPARAM)hr);
             }
+        } else if(event->eEventType==MFP_EVENT_TYPE_PLAYBACK_ENDED) {
+            if(g_main) PostMessageW(g_main,WM_PLAYER_ENDED,(WPARAM)generation,0);
         }
     }
 };
@@ -1007,6 +1011,12 @@ static void toggleVideoMute() {
     }
     updatePlaybackControls();
 }
+static void toggleVideoLoop() {
+    g_videoLoop=!g_videoLoop;
+    if(g_playbackMenu)
+        CheckMenuItem(g_playbackMenu,CMD_LOOP,MF_BYCOMMAND|(g_videoLoop?MF_CHECKED:MF_UNCHECKED));
+    statusText(g_videoLoop?L"Loop playback enabled":L"Loop playback disabled");
+}
 static void seekVideoTo(int sliderPosition) {
     if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
     sliderPosition=max(0,min(1000,sliderPosition));
@@ -1207,6 +1217,7 @@ static bool handleShortcut(WPARAM key) {
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
     if(key=='M') { toggleVideoMute(); return true; }
+    if(key=='L' && !(GetKeyState(VK_CONTROL)&0x8000)) { toggleVideoLoop(); return true; }
     if(key=='R' && shift) { rotateImageCounterclockwise(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
     if(key=='+' || key==VK_ADD) { zoomBy(1.25); return true; }
@@ -1603,6 +1614,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_CREATE: {
         g_main=w;
         HMENU bar=CreateMenu(); HMENU file=CreatePopupMenu(); HMENU edit=CreatePopupMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
+        g_playbackMenu=playback;
         AppendMenuW(file,MF_STRING,CMD_NEW_TAB,L"New tab\tCtrl+T");
         AppendMenuW(file,MF_STRING,CMD_CLOSE_TAB,L"Close tab\tCtrl+W");
         AppendMenuW(file,MF_SEPARATOR,0,nullptr);
@@ -1632,6 +1644,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
         AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
         AppendMenuW(playback,MF_STRING,CMD_MUTE,L"Toggle mute\tM");
+        AppendMenuW(playback,MF_STRING|MF_UNCHECKED,CMD_LOOP,L"Loop playback\tL");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)view,L"View");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)playback,L"Playback");
         SetMenu(w,bar);
@@ -1728,6 +1741,23 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         stopPlayer();
         statusText(L"Could not play this video. It may be damaged or require a Windows codec that is not installed.");
         InvalidateRect(g_preview,nullptr,TRUE);
+        return 0;
+    case WM_PLAYER_ENDED:
+        if((uint64_t)a!=g_playerGeneration.load() || !g_player || !g_videoLoaded) return 0;
+        if(g_videoLoop) {
+            seekVideoTo(0);
+            HRESULT hr=g_player->Play();
+            if(SUCCEEDED(hr)) g_videoPlaying=true;
+            else { g_videoPlaying=false; g_playbackError=L"Could not restart looped playback"; }
+        } else {
+            g_videoPlaying=false;
+            g_videoPosition=g_videoDuration;
+        }
+        updatePlaybackControls();
+        if(!g_videoLoop) {
+            if(g_seek) SendMessageW(g_seek,TBM_SETPOS,TRUE,1000);
+            if(g_playPause) SetWindowTextW(g_playPause,L"Play");
+        }
         return 0;
     case WM_THUMBNAIL_COMPLETE: {
         std::unique_ptr<ThumbnailResult> result(reinterpret_cast<ThumbnailResult*>(b));
@@ -1879,6 +1909,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
         else if(id==CMD_MUTE) toggleVideoMute();
+        else if(id==CMD_LOOP) toggleVideoLoop();
         else if(id==CMD_BACK) navigateBack();
         else if(id==CMD_FORWARD) navigateForward();
         else if(id==CMD_NEW_TAB||id==ID_NEW_TAB) createTab();
@@ -1922,6 +1953,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         ++g_scanGeneration; ++g_imageGeneration;
         stopPlayer();
         if(g_thumbnailList) { if(g_list) ListView_SetImageList(g_list,nullptr,LVSIL_NORMAL); ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
+        g_playbackMenu=nullptr;
         g_thumbnailCache.clear(); g_thumbnailLru.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }

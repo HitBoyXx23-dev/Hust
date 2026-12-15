@@ -52,6 +52,8 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify restored position is clamped to the media duration and successful playback updates the playing state.
 - Verify failed native controls do not update the UI state as if the operation succeeded.
 - Verify looping seeks to zero and resumes playback after the end event.
+- Verify natural playback completion changes the button back to Play and places the timeline at the end.
+- Verify enabling Loop restarts the video after completion and a failed restart leaves a visible error.
 - Verify audio and subtitle track selection where exposed by the source.
 - Test hardware decode and software fallback.
 - Test missing codec, unsupported stream, corrupt file, device removal, and media-session failure.
