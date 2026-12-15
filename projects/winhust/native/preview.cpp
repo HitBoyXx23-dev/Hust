@@ -936,25 +936,21 @@ static void stopVideoPlayback() {
 static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
     if(!g_mfReady) { statusText(L"Media Foundation could not initialize on this PC."); return false; }
-    if(!g_player) {
-        auto* callback=new(std::nothrow) PlayerCallback(g_playerGeneration.load());
-        if(!callback) return false;
-        HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
-        callback->Release();
-        if(FAILED(hr)) { g_player=nullptr; statusText(L"Could not create the Windows media player."); return false; }
-    } else {
-        g_player->Stop();
-        g_player->ClearMediaItem();
-        g_videoPlaying=false; g_videoLoaded=false;
-    }
-    HRESULT hr=g_player->CreateMediaItemFromURL(path.c_str(),TRUE,0,nullptr);
-    if(FAILED(hr)) {
-        statusText(L"Windows Media Foundation could not open this video. Try another codec.");
-        return false;
-    }
+    const uint64_t generation=g_playerGeneration.load();
+    auto* callback=new(std::nothrow) PlayerCallback(generation);
+    if(!callback) return false;
+    HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,g_preview,&g_player);
+    callback->Release();
+    if(FAILED(hr)) { g_player=nullptr; statusText(L"Could not create the Windows media player."); return false; }
     g_previewText=path.filename().wstring();
     g_videoLoaded=false; g_videoPlaying=false;
     setPlaybackControlsEnabled(false);
+    hr=g_player->CreateMediaItemFromURL(path.c_str(),FALSE,0,nullptr);
+    if(FAILED(hr)) {
+        statusText(L"Windows Media Foundation could not open this video. Try another codec.");
+        stopPlayer();
+        return false;
+    }
     statusText(L"Opening video with Windows Media Foundation...");
     InvalidateRect(g_preview,nullptr,TRUE);
     return true;
@@ -1385,7 +1381,7 @@ static void layout(HWND w,int width,int height) {
         ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
     }
     const int rightX=listWidth+20,rightWidth=max(100,width-listWidth-30);
-    const int previewHeight=max(60,bodyHeight-36);
+    const int previewHeight=max(40,bodyHeight-36);
     const int controlsY=bodyTop+previewHeight+4;
     MoveWindow(g_preview,rightX,bodyTop,rightWidth,previewHeight,TRUE);
     const int seekWidth=max(40,rightWidth-225);
