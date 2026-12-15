@@ -38,7 +38,14 @@ fn new_tab(workspace: mut ref ExplorerWorkspace, location: string) -> result<voi
     if workspace.tabs.length == 0
         return error("Create a workspace before opening a tab")
     end
-    canonical = native.winhust.path.canonicalize(location)?
+    if workspace.active_index < 0 or workspace.active_index >= workspace.tabs.length
+        return error("The active tab is invalid")
+    end
+    target = location
+    if target == ""
+        target = workspace.tabs[workspace.active_index].state.location
+    end
+    canonical = native.winhust.path.canonicalize(target)?
     if not native.winhust.fs.is_directory(canonical)?
         return error("The selected path is not a folder")
     end
@@ -51,6 +58,7 @@ fn new_tab(workspace: mut ref ExplorerWorkspace, location: string) -> result<voi
     ))
     workspace.next_tab_id = workspace.next_tab_id + 1
     workspace.active_index = workspace.tabs.length - 1
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -59,6 +67,7 @@ fn switch_tab(workspace: mut ref ExplorerWorkspace, index: int) -> result<void, 
         return error("The selected tab does not exist")
     end
     workspace.active_index = index
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -76,23 +85,28 @@ fn close_tab(workspace: mut ref ExplorerWorkspace, index: int) -> result<void, s
     else if workspace.active_index >= workspace.tabs.length
         workspace.active_index = workspace.tabs.length - 1
     end
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
-fn refresh(state: mut ref ExplorerState) -> result<void, string>
-    if state.filter_text == ""
-        state.entries = native.winhust.fs.enumerate_directory(state.location)?
-        native.winhust.fs.sort_entries(state.entries, state.sort_mode, state.ascending)
-    else
-        state.entries = native.winhust.fs.filter_entries(
-            state.location,
-            state.filter_text,
-            state.sort_mode,
-            state.ascending
-        )?
+fn load_entries(location: string, filter_text: string, mode: SortMode, ascending: bool) -> result<list<FileEntry>, string>
+    if filter_text == ""
+        entries = native.winhust.fs.enumerate_directory(location)?
+        native.winhust.fs.sort_entries(entries, mode, ascending)
+        return ok(entries)
     end
+    return native.winhust.fs.filter_entries(location, filter_text, mode, ascending)
+end
+
+fn clear_selection(state: mut ref ExplorerState)
     state.selected_index = none
     state.selected_paths = list<string>()
+end
+
+fn refresh(state: mut ref ExplorerState) -> result<void, string>
+    entries = load_entries(state.location, state.filter_text, state.sort_mode, state.ascending)?
+    state.entries = entries
+    clear_selection(state)
     return ok()
 end
 
@@ -105,10 +119,13 @@ fn navigate(state: mut ref ExplorerState, path: string) -> result<void, string>
         return refresh(state)
     end
 
+    entries = load_entries(canonical, state.filter_text, state.sort_mode, state.ascending)?
     state.back_history.push(state.location)
     state.forward_history = list<string>()
     state.location = canonical
-    return refresh(state)
+    state.entries = entries
+    clear_selection(state)
+    return ok()
 end
 
 fn go_back(state: mut ref ExplorerState) -> result<void, string>
@@ -118,10 +135,13 @@ fn go_back(state: mut ref ExplorerState) -> result<void, string>
 
     last = state.back_history.length - 1
     target = state.back_history[last]
+    entries = load_entries(target, state.filter_text, state.sort_mode, state.ascending)?
     state.back_history = native.winhust.collections.remove_at(state.back_history, last)
     state.forward_history.push(state.location)
     state.location = target
-    return refresh(state)
+    state.entries = entries
+    clear_selection(state)
+    return ok()
 end
 
 fn go_forward(state: mut ref ExplorerState) -> result<void, string>
@@ -131,10 +151,13 @@ fn go_forward(state: mut ref ExplorerState) -> result<void, string>
 
     last = state.forward_history.length - 1
     target = state.forward_history[last]
+    entries = load_entries(target, state.filter_text, state.sort_mode, state.ascending)?
     state.forward_history = native.winhust.collections.remove_at(state.forward_history, last)
     state.back_history.push(state.location)
     state.location = target
-    return refresh(state)
+    state.entries = entries
+    clear_selection(state)
+    return ok()
 end
 
 fn go_parent(state: mut ref ExplorerState) -> result<void, string>
@@ -146,10 +169,10 @@ fn go_parent(state: mut ref ExplorerState) -> result<void, string>
 end
 
 fn set_filter(state: mut ref ExplorerState, query: string) -> result<void, string>
+    entries = load_entries(state.location, query, state.sort_mode, state.ascending)?
     state.filter_text = query
-    state.entries = native.winhust.fs.filter_entries(state.location, query, state.sort_mode, state.ascending)?
-    state.selected_index = none
-    state.selected_paths = list<string>()
+    state.entries = entries
+    clear_selection(state)
     return ok()
 end
 
