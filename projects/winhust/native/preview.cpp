@@ -2491,7 +2491,7 @@ static int runDirectoryWatchSelfTest() {
     DeleteFileW(tempFile);
     if(!CreateDirectoryW(tempFile,nullptr)) return 2;
     const fs::path folder=tempFile;
-    const fs::path created=folder/L"watch-created.txt";
+    fs::path created;
     HWND window=CreateWindowW(L"WinHustWindow",L"WinHust directory watch test",WS_OVERLAPPEDWINDOW,
                               0,0,900,600,nullptr,nullptr,g_instance,nullptr);
     if(!window) { fs::remove_all(folder); return 3; }
@@ -2514,6 +2514,7 @@ static int runDirectoryWatchSelfTest() {
     if(g_directoryWatchPath.empty() || g_directoryWatchPath!=g_current) {
         DestroyWindow(window); fs::remove_all(folder); return 7;
     }
+    created=g_current/L"watch-created.txt";
     const uint64_t eventsBefore=g_directoryChangeEventCount.load();
     const uint64_t refreshesBefore=g_directoryRefreshCount.load();
     HANDLE file=CreateFileW(created.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
