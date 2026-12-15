@@ -2094,9 +2094,6 @@ static int runTabsSelfTest() {
     if(ListView_GetNextItem(g_list,-1,LVNI_FOCUSED)<0) {
         DestroyWindow(window); return 15;
     }
-    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
-    ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
-    g_entries.clear();
     g_sortColumn=SORT_SIZE; g_sortAscending=false;
     switchTab(0);
     if(g_activeTab!=0 || g_current!=firstPath || g_mode!=0 || !g_searchText.empty() ||
