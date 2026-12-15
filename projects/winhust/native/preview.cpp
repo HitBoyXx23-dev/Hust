@@ -27,6 +27,7 @@
 #include <initializer_list>
 #include <unordered_map>
 #include <unordered_set>
+#include <list>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -90,7 +91,9 @@ bool g_restoringTab=false, g_promptClassReady=false;
 std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
 std::atomic<uint64_t> g_thumbnailGeneration{0};
-std::unordered_map<std::wstring,int> g_thumbnailCache;
+struct ThumbnailCacheEntry { int imageIndex=-1; std::list<std::wstring>::iterator lru; };
+std::unordered_map<std::wstring,ThumbnailCacheEntry> g_thumbnailCache;
+std::list<std::wstring> g_thumbnailLru;
 std::unordered_set<std::wstring> g_thumbnailPending,g_thumbnailFailed;
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
@@ -1577,16 +1580,30 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             return 0;
         }
         if(SUCCEEDED(result->hr) && result->bitmap && g_thumbnailList) {
-            if(g_thumbnailCache.size()>=256) {
-                ImageList_RemoveAll(g_thumbnailList);
-                g_thumbnailCache.clear();
-                g_thumbnailFailed.clear();
+            if(g_thumbnailCache.size()>=256 && !g_thumbnailLru.empty()) {
+                const std::wstring victim=g_thumbnailLru.back();
+                auto cached=g_thumbnailCache.find(victim);
+                if(cached!=g_thumbnailCache.end()) {
+                    const int removed=cached->second.imageIndex;
+                    if(!ImageList_Remove(g_thumbnailList,removed)) {
+                        ImageList_RemoveAll(g_thumbnailList);
+                        g_thumbnailCache.clear();
+                        g_thumbnailLru.clear();
+                    } else {
+                        g_thumbnailCache.erase(cached);
+                        g_thumbnailLru.pop_back();
+                        for(auto& entry:g_thumbnailCache)
+                            if(entry.second.imageIndex>removed) --entry.second.imageIndex;
+                    }
+                }
             }
             const int index=ImageList_Add(g_thumbnailList,result->bitmap,nullptr);
             DeleteObject(result->bitmap);
             result->bitmap=nullptr;
-            if(index>=0) g_thumbnailCache[key]=index;
-            else g_thumbnailFailed.insert(key);
+            if(index>=0) {
+                g_thumbnailLru.push_front(key);
+                g_thumbnailCache[key]=ThumbnailCacheEntry{index,g_thumbnailLru.begin()};
+            } else g_thumbnailFailed.insert(key);
         } else {
             if(result->bitmap) DeleteObject(result->bitmap);
             g_thumbnailFailed.insert(key);
@@ -1617,7 +1634,10 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
                     const ScanEntry& item=g_entries[(size_t)info->item.iItem];
                     const std::wstring key=item.path.wstring();
                     auto cached=g_thumbnailCache.find(key);
-                    if(cached!=g_thumbnailCache.end()) info->item.iImage=cached->second;
+                    if(cached!=g_thumbnailCache.end()) {
+                        info->item.iImage=cached->second.imageIndex;
+                        g_thumbnailLru.splice(g_thumbnailLru.begin(),g_thumbnailLru,cached->second.lru);
+                    }
                     else {
                         info->item.iImage=0;
                         if(!item.isDirectory && imageExt(item.path.extension().wstring())) requestThumbnail(item.path);
@@ -1740,7 +1760,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         ++g_scanGeneration; ++g_imageGeneration;
         stopPlayer();
         if(g_thumbnailList) { ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
-        g_thumbnailCache.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
+        g_thumbnailCache.clear(); g_thumbnailLru.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(w,m,a,b);

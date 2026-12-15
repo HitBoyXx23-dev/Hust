@@ -20,7 +20,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
 - Column sorting, with directories kept before files.
 - Debounced filename search and Photos/Videos filters.
-- An optional Photos icon/thumbnail gallery using the Windows Shell thumbnail cache and a bounded 256-image in-memory cache. Thumbnails load asynchronously and failed results are cached to avoid repeated work.
+- An optional Photos icon/thumbnail gallery using the Windows Shell thumbnail cache and a bounded 256-image LRU cache. Thumbnails load asynchronously and failed results are cached to avoid repeated work.
 - Multi-selection, Recycle Bin deletion of all selected items, and copying multiple paths as newline-separated text.
 - New folder and rename commands, with a modal input prompt and validation for invalid Windows names and reserved device names.
 - Copy and Move to folder-picker workflows using Windows Shell progress UI, collision-safe destination renaming, and rejection of recursive self-copy/move targets.
@@ -31,7 +31,7 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Media Foundation MFPlay video playback in the preview pane with seek, volume, Play/Pause, Stop, and arrow-key controls, subject to installed codecs.
 - Context menu for Open, Rename, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
 
-The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB. The thumbnail cache is capped at 256 images.
+The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB. The thumbnail cache is capped at 256 images and evicts least-recently-used entries.
 
 CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, Shell thumbnail retrieval from a generated BMP, and MFPlay initialization. The seek/volume controls still require real media playback testing with different codecs on a desktop.
 
@@ -43,9 +43,9 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 
 ## Next steps
 
-1. Test video seeking and volume against several Windows codecs and improve subtitle/audio track selection.
-2. Add thumbnail cache eviction that preserves visible entries and test gallery scrolling on a real desktop.
-3. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
+1. Test thumbnail gallery scrolling and video playback on a real Windows desktop.
+2. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
+3. Add subtitle/audio track selection and media resume position.
 4. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
 
 ## Safety
