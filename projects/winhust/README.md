@@ -43,17 +43,22 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 
 ## Current status
 
-A working **Windows x64 preview executable** is now produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The preview currently includes:
+A working **Windows x64 native preview executable** is produced by the [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml). The latest successful build is available from [this GitHub Actions run](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49595113053).
 
-- Folder browsing, Back/Forward/Up navigation, filename search, Photos/Videos filters, and file sizes.
-- Cancellable background folder enumeration.
-- Asynchronous WIC image preview, EXIF orientation handling, zoom, pan, rotation, and slideshow.
-- Media Foundation MFPlay video playback in the preview pane, subject to codecs installed on Windows.
-- Recycle Bin deletion with confirmation, copy-path, and context-menu actions.
+The preview currently includes:
 
-CI verifies that the executable builds, opens a window, decodes a generated BMP synchronously and asynchronously through WIC, and initializes MFPlay. It does not yet verify every codec or end-to-end video playback on a physical Windows desktop.
+- Explorer tabs with independent folders, filters, search text, and navigation history.
+- Clickable breadcrumbs, Back/Forward/Up navigation, and a virtualized Details view.
+- Optional Photos thumbnail gallery backed by Windows Shell thumbnails and a bounded cache.
+- Debounced filename search, Photos/Videos filters, multi-select, and column sorting.
+- New folder, rename, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
+- Keyboard shortcuts for selection, navigation, file operations, filters, and media controls.
+- Asynchronous WIC image decoding, EXIF orientation, camera/date metadata, zoom, pan, rotation, and slideshow.
+- Media Foundation MFPlay preview with Play/Pause, Stop, seek, and volume controls, subject to installed codecs.
 
-**Important:** the current preview is a temporary C++ Win32 bridge, not yet compiled from Hust. The Hust source architecture is being built alongside it, but the bootstrap interpreter and current source-level compiler pipeline cannot yet compile this GUI application. Native Hust compiler/FFI support is still a separate milestone. Do not describe the current preview as the finished Hust edition.
+CI verifies that the executable builds and opens, WIC decodes a generated BMP synchronously and asynchronously, the virtual ListView and tabs work, per-tab state restores, breadcrumbs and multi-selection work, file operation helpers pass, CF_HDROP clipboard data is valid, Shell thumbnail retrieval works, and MFPlay initializes. The seek/volume UI compiles, but end-to-end playback and codec compatibility still need testing with real media on Windows 10/11.
+
+**Important:** the current preview is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust source architecture is being built alongside it, but the bootstrap interpreter and current source-level compiler pipeline cannot yet compile this GUI application. Native Hust compiler/FFI support is still a separate milestone. Do not describe the current preview as the finished Hust edition.
 
 The current Hust license permits programs written in Hust but prohibits modifying or redistributing a modified Hust toolchain. This project therefore keeps application code separate and does not patch the Hust compiler/runtime. Any future toolchain changes need a license update or separate written authorization from the Hust copyright holder.
 
