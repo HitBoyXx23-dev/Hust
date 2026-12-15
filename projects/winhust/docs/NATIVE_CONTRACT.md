@@ -73,7 +73,24 @@ Format support depends on installed Windows codecs. Do not promise universal MKV
 - Do not disable or block the Windows Search service.
 - Do not index removable or network drives without user consent.
 
-## 6. Hust compiler/runtime requirements
+## 6. Source-level native API surface
+
+The initial Hust modules use the following native service names. These are required implementation targets, not existing APIs in the current Hust bootstrap runtime.
+
+- `native.winhust.app.run`, `open_photos`, `open_videos`
+- `native.winhust.fs.enumerate_directory`, `is_directory`, `filter_entries`, `sort_entries`, `image_siblings`, `find_path`, `recycle_delete`, `copy_many`, `move_many`, `rename`, `create_directory`
+- `native.winhust.path.canonicalize`, `parent`
+- `native.winhust.shell.open_folder`, `open_file`, `confirm_recycle`, `confirm_recycle_many`
+- `native.winhust.media.is_image_path`, `is_video_path`, `decode_image_async`, `cancel_image_requests_before`, `release_image`, `zoom_about_cursor`, `rotate_image`
+- `native.winhust.media.open_video_async`, `play`, `pause`, `seek`, `set_volume`, `set_muted`, `set_playback_rate`, `select_audio`, `select_subtitle`, `close_video`, `saved_position`, `save_position`, `save_position_throttled`
+- `native.winhust.window.invalidate_active`, `schedule_timer`, `cancel_timer`, `set_video_fullscreen`
+- `native.winhust.collections.remove_at`, `find_thumbnail`, `find_lru_unpinned_thumbnail`
+- `native.winhust.clock.monotonic_ticks`
+- `native.winhust.math.min_u64`, `clamp_f64`, `clamp_u32`
+
+Every native call needs an explicit error contract, ownership rule, thread-affinity rule, and cancellation behavior. Handles returned to Hust must have a documented release function.
+
+## 7. Hust compiler/runtime requirements
 
 The WinHust source assumes the documented Hust language direction: structs, enums, generics, optional/result types, ownership, native calls, and concurrency. The current bootstrap interpreter does not implement the full language.
 

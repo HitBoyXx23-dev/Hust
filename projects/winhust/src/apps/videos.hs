@@ -19,7 +19,12 @@ fn open(state: mut ref VideoState, path: string) -> result<void, string>
     state.volume = 1.0
     state.playback_rate = 1.0
     state.is_playing = false
+    state.is_buffering = true
     state.is_muted = false
+    state.is_fullscreen = false
+    state.is_looping = false
+    state.audio_track = none
+    state.subtitle_track = none
     state.error_text = ""
     return ok()
 end
@@ -31,6 +36,7 @@ fn media_ready(state: mut ref VideoState, session: usize, duration_ms: u64) -> r
     end
 
     state.duration_ms = duration_ms
+    state.is_buffering = false
     native.winhust.media.set_volume(session, state.volume)?
     native.winhust.media.seek(session, state.position_ms)?
     return native.winhust.media.play(session)
@@ -48,6 +54,13 @@ fn pause(state: mut ref VideoState) -> result<void, string>
     native.winhust.media.pause(session)?
     state.is_playing = false
     return ok()
+end
+
+fn toggle_playback(state: mut ref VideoState) -> result<void, string>
+    if state.is_playing
+        return pause(state)
+    end
+    return play(state)
 end
 
 fn seek(state: mut ref VideoState, position_ms: u64) -> result<void, string>
@@ -76,10 +89,27 @@ fn set_playback_rate(state: mut ref VideoState, rate: f64) -> result<void, strin
     return native.winhust.media.set_playback_rate(session, state.playback_rate)
 end
 
+fn select_audio(state: mut ref VideoState, track: optional<int>) -> result<void, string>
+    session = state.session_handle?
+    state.audio_track = track
+    return native.winhust.media.select_audio(session, track)
+end
+
 fn select_subtitle(state: mut ref VideoState, track: optional<int>) -> result<void, string>
     session = state.session_handle?
     state.subtitle_track = track
     return native.winhust.media.select_subtitle(session, track)
+end
+
+fn set_fullscreen(state: mut ref VideoState, enabled: bool) -> result<void, string>
+    session = state.session_handle?
+    native.winhust.window.set_video_fullscreen(session, enabled)?
+    state.is_fullscreen = enabled
+    return ok()
+end
+
+fn set_looping(state: mut ref VideoState, enabled: bool)
+    state.is_looping = enabled
 end
 
 fn on_position(state: mut ref VideoState, session: usize, position_ms: u64)
@@ -88,7 +118,29 @@ fn on_position(state: mut ref VideoState, session: usize, position_ms: u64)
     end
 
     state.position_ms = position_ms
+    native.winhust.media.save_position_throttled(state.path, position_ms)
     native.winhust.window.invalidate_active()
+end
+
+fn on_buffering(state: mut ref VideoState, session: usize, buffering: bool)
+    if state.session_handle != some(session)
+        return
+    end
+    state.is_buffering = buffering
+    native.winhust.window.invalidate_active()
+end
+
+fn on_ended(state: mut ref VideoState, session: usize) -> result<void, string>
+    if state.session_handle != some(session)
+        return ok()
+    end
+
+    state.is_playing = false
+    if state.is_looping
+        return seek(state, 0)
+    end
+    native.winhust.window.invalidate_active()
+    return ok()
 end
 
 fn on_media_error(state: mut ref VideoState, session: usize, message: string)
@@ -97,6 +149,7 @@ fn on_media_error(state: mut ref VideoState, session: usize, message: string)
     end
 
     state.is_playing = false
+    state.is_buffering = false
     state.error_text = message
     native.winhust.window.invalidate_active()
 end
@@ -112,6 +165,8 @@ fn close(state: mut ref VideoState)
 
     state.session_handle = none
     state.is_playing = false
+    state.is_buffering = false
+    state.is_fullscreen = false
     state.duration_ms = 0
     state.position_ms = 0
 end

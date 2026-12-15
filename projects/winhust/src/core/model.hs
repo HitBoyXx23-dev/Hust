@@ -27,6 +27,7 @@ struct ExplorerState
     location: string
     entries: list<FileEntry>
     selected_index: optional<int>
+    selected_paths: list<string>
     filter_text: string
     sort_mode: SortMode
     ascending: bool
@@ -42,6 +43,8 @@ struct PhotoState
     offset_x: f64
     offset_y: f64
     loading: bool
+    is_slideshow: bool
+    slideshow_interval_ms: u32
     error_text: string
 end
 
@@ -53,7 +56,11 @@ struct VideoState
     volume: f64
     playback_rate: f64
     is_playing: bool
+    is_buffering: bool
     is_muted: bool
+    is_fullscreen: bool
+    is_looping: bool
+    audio_track: optional<int>
     subtitle_track: optional<int>
     error_text: string
 end
