@@ -589,6 +589,26 @@ static void showSelection() {
     }
     clearPreview(path.filename().wstring()+L"\nDouble-click to open");
 }
+static int findAdjacentPhotoIndex(int current,int direction) {
+    if(direction==0 || current<0 || (size_t)current>=g_entries.size()) return -1;
+    for(int index=current+direction;index>=0 && (size_t)index<g_entries.size();index+=direction) {
+        const ScanEntry& item=g_entries[(size_t)index];
+        if(!item.isDirectory && imageExt(item.path.extension().wstring())) return index;
+    }
+    return -1;
+}
+static void navigateAdjacentPhoto(int direction) {
+    const int current=(int)selectedIndex();
+    const int next=findAdjacentPhotoIndex(current,direction);
+    if(next<0) {
+        statusText(direction<0?L"No previous photo":L"No next photo");
+        return;
+    }
+    ListView_SetItemState(g_list,-1,0,LVIS_SELECTED|LVIS_FOCUSED);
+    ListView_SetItemState(g_list,next,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+    ListView_EnsureVisible(g_list,next,FALSE);
+    showSelection();
+}
 static void refresh(fs::path p) {
     stopSlideshow();
     std::error_code ec;
@@ -1436,8 +1456,16 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     if(m==WM_KEYDOWN) {
         if(a==VK_LEFT && (GetKeyState(VK_MENU)&0x8000)) { navigateBack(); return 0; }
         if(a==VK_RIGHT && (GetKeyState(VK_MENU)&0x8000)) { navigateForward(); return 0; }
-        if(a==VK_LEFT) { seekVideoRelative(-5); return 0; }
-        if(a==VK_RIGHT) { seekVideoRelative(5); return 0; }
+        if(a==VK_LEFT) {
+            if(g_videoLoaded) seekVideoRelative(-5);
+            else if(g_imageLoading || !g_pixels.empty()) navigateAdjacentPhoto(-1);
+            return 0;
+        }
+        if(a==VK_RIGHT) {
+            if(g_videoLoaded) seekVideoRelative(5);
+            else if(g_imageLoading || !g_pixels.empty()) navigateAdjacentPhoto(1);
+            return 0;
+        }
         if(a==VK_UP) { adjustVideoVolume(5); return 0; }
         if(a==VK_DOWN) { adjustVideoVolume(-5); return 0; }
         if(handleShortcut(a)) return 0;
@@ -1890,6 +1918,24 @@ static int runFileOpsSelfTest() {
     fs::remove_all(folder);
     return 0;
 }
+static int runPhotoNavigationSelfTest() {
+    g_entries.clear();
+    ScanEntry first; first.path=fs::path(L"C:\\photos\\first.jpg");
+    ScanEntry text; text.path=fs::path(L"C:\\photos\\notes.txt");
+    ScanEntry second; second.path=fs::path(L"C:\\photos\\second.png");
+    ScanEntry folder; folder.path=fs::path(L"C:\\photos\\folder.jpg"); folder.isDirectory=true;
+    g_entries.push_back(first);
+    g_entries.push_back(text);
+    g_entries.push_back(second);
+    g_entries.push_back(folder);
+    const bool valid=findAdjacentPhotoIndex(0,1)==2 &&
+                     findAdjacentPhotoIndex(2,-1)==0 &&
+                     findAdjacentPhotoIndex(0,-1)==-1 &&
+                     findAdjacentPhotoIndex(2,1)==-1 &&
+                     findAdjacentPhotoIndex(3,-1)==2;
+    g_entries.clear();
+    return valid?0:1;
+}
 static int runControlsSelfTest() {
     INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_BAR_CLASSES};
     if(!InitCommonControlsEx(&controls)) return 1;
@@ -1947,6 +1993,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--fileops-test")==0) { int result=runFileOpsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=3 && _wcsicmp(argv[1],L"--thumbnail-test")==0) { int result=runThumbnailSelfTest(fs::path(argv[2])); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--controls-test")==0) { int result=runControlsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--photo-nav-test")==0) { int result=runPhotoNavigationSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);

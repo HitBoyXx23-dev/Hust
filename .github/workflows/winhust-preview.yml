@@ -58,6 +58,8 @@ jobs:
           if ($fileOps.ExitCode -ne 0) { throw "File operation self-test failed: exit $($fileOps.ExitCode)" }
           $thumbnail = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList @('--thumbnail-test', $bmpPath) -Wait -PassThru
           if ($thumbnail.ExitCode -ne 0) { throw "Shell thumbnail self-test failed: exit $($thumbnail.ExitCode)" }
+          $photoNav = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--photo-nav-test' -Wait -PassThru
+          if ($photoNav.ExitCode -ne 0) { throw "Photo navigation self-test failed: exit $($photoNav.ExitCode)" }
           $controls = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--controls-test' -Wait -PassThru
           if ($controls.ExitCode -ne 0) { throw "Playback control self-test failed: exit $($controls.ExitCode)" }
           $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru

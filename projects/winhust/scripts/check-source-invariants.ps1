@@ -75,5 +75,9 @@ Assert-Contains $preview 'runControlsSelfTest' 'trackbar creation and range beha
 Assert-Contains $preview 'setPlaybackControlsVisible(true)' 'video playback reveals its controls'
 Assert-Contains $preview 'setPlaybackControlsVisible(false)' 'non-video preview hides its controls'
 Assert-Contains $preview 'ShowWindow(g_seek,command)' 'seek control visibility is managed'
+Assert-Contains $preview 'findAdjacentPhotoIndex' 'photo navigation skips non-image files'
+Assert-Contains $preview 'navigateAdjacentPhoto(-1)' 'left arrow navigates to the previous photo'
+Assert-Contains $preview 'navigateAdjacentPhoto(1)' 'right arrow navigates to the next photo'
+Assert-Contains $preview 'runPhotoNavigationSelfTest' 'adjacent photo navigation has edge-case smoke tests'
 
 Write-Host 'WinHust Hust-source invariant checks passed.'
