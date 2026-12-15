@@ -298,7 +298,6 @@ static void refresh(fs::path p) {
                 entry.nameKey=lower(entry.name);
                 if(!query.empty() && entry.nameKey.find(query)==std::wstring::npos) continue;
                 entry.isDirectory=dir;
-                const std::wstring ext=q.extension().wstring();
                 entry.type=dir?L"File folder":(ext.empty()?L"File":lower(ext.substr(1))+L" file");
                 WIN32_FILE_ATTRIBUTE_DATA attributes{};
                 if(GetFileAttributesExW(q.c_str(),GetFileExInfoStandard,&attributes)) {
