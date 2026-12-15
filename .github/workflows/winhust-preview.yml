@@ -53,6 +53,8 @@ jobs:
           if ($tabs.ExitCode -ne 0) { throw "Tab state self-test failed: exit $($tabs.ExitCode)" }
           $fileOps = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--fileops-test' -Wait -PassThru
           if ($fileOps.ExitCode -ne 0) { throw "File operation self-test failed: exit $($fileOps.ExitCode)" }
+          $thumbnail = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList @('--thumbnail-test', $bmpPath) -Wait -PassThru
+          if ($thumbnail.ExitCode -ne 0) { throw "Shell thumbnail self-test failed: exit $($thumbnail.ExitCode)" }
           $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru
           if ($mf.ExitCode -ne 0) { throw "Media Foundation player initialization self-test failed: exit $($mf.ExitCode)" }
           Remove-Item $bmpPath -ErrorAction SilentlyContinue

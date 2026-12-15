@@ -7,6 +7,7 @@
 #include <oleidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <wincodec.h>
 #include <mfapi.h>
 #include <mfplay.h>
@@ -24,6 +25,8 @@
 #include <cwchar>
 #include <utility>
 #include <initializer_list>
+#include <unordered_map>
+#include <unordered_set>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -48,14 +51,18 @@ static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHO
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
+static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77;
 static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
+static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr;
+HIMAGELIST g_thumbnailList=nullptr;
+bool g_thumbnailView=false;
 HINSTANCE g_instance=nullptr;
 struct ScanEntry {
     fs::path path;
@@ -65,8 +72,9 @@ struct ScanEntry {
     bool isDirectory=false, hasSize=false, hasModified=false;
 };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
-struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; int mode=0; std::wstring search; };
+struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; int mode=0; std::wstring search; bool thumbnails=false; };
 struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::wstring camera,dateTaken; std::vector<BYTE> pixels; };
+struct ThumbnailResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; HBITMAP bitmap=nullptr; };
 fs::path g_current;
 std::vector<ScanEntry> g_entries;
 std::vector<fs::path> g_backHistory, g_forwardHistory;
@@ -79,6 +87,9 @@ int g_activeTab=0;
 bool g_restoringTab=false, g_promptClassReady=false;
 std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
+std::atomic<uint64_t> g_thumbnailGeneration{0};
+std::unordered_map<std::wstring,int> g_thumbnailCache;
+std::unordered_set<std::wstring> g_thumbnailPending,g_thumbnailFailed;
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
 int g_sortColumn=SORT_NAME;
@@ -201,6 +212,95 @@ static void updateBreadcrumbs() {
     g_breadcrumbFor=g_current;
     RECT rc{}; GetClientRect(g_main,&rc);
     layoutBreadcrumbs(rc.right-rc.left);
+}
+static HRESULT loadShellThumbnail(const fs::path& path,HBITMAP& bitmap) {
+    bitmap=nullptr;
+    IShellItemImageFactory* factory=nullptr;
+    HRESULT hr=SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&factory));
+    if(SUCCEEDED(hr)) {
+        SIZE size{96,96};
+        hr=factory->GetImage(size,SIIGBF_RESIZETOFIT,&bitmap);
+        factory->Release();
+    }
+    return hr;
+}
+static void requestThumbnail(const fs::path& path) {
+    if(!g_thumbnailList) return;
+    const std::wstring key=path.wstring();
+    if(g_thumbnailCache.find(key)!=g_thumbnailCache.end() ||
+       g_thumbnailPending.find(key)!=g_thumbnailPending.end() ||
+       g_thumbnailFailed.find(key)!=g_thumbnailFailed.end()) return;
+    g_thumbnailPending.insert(key);
+    const uint64_t generation=g_thumbnailGeneration.load();
+    const HWND target=g_main;
+    try {
+        std::thread([path,generation,target]() {
+            auto result=std::make_unique<ThumbnailResult>();
+            result->generation=generation;
+            result->path=path;
+            HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            if(SUCCEEDED(com)) {
+                result->hr=loadShellThumbnail(path,result->bitmap);
+                CoUninitialize();
+            } else result->hr=com;
+            if(g_thumbnailGeneration.load()!=generation) {
+                if(result->bitmap) DeleteObject(result->bitmap);
+                return;
+            }
+            ThumbnailResult* completed=result.release();
+            if(!PostMessageW(target,WM_THUMBNAIL_COMPLETE,0,reinterpret_cast<LPARAM>(completed))) {
+                if(completed->bitmap) DeleteObject(completed->bitmap);
+                delete completed;
+            }
+        }).detach();
+    } catch(const std::exception&) {
+        g_thumbnailPending.erase(key);
+        g_thumbnailFailed.insert(key);
+    }
+}
+static void createThumbnailImageList(HWND owner) {
+    g_thumbnailList=ImageList_Create(96,96,ILC_COLOR32,16,16);
+    if(!g_thumbnailList) return;
+    HDC screen=GetDC(owner);
+    HDC memory=screen?CreateCompatibleDC(screen):nullptr;
+    HBITMAP bitmap=screen?CreateCompatibleBitmap(screen,96,96):nullptr;
+    if(bitmap && memory) {
+        HGDIOBJ old=SelectObject(memory,bitmap);
+        RECT rect{0,0,96,96};
+        HBRUSH background=CreateSolidBrush(RGB(38,38,38));
+        FillRect(memory,&rect,background);
+        DeleteObject(background);
+        HPEN pen=CreatePen(PS_SOLID,2,RGB(100,100,100));
+        HGDIOBJ oldPen=SelectObject(memory,pen);
+        Rectangle(memory,22,24,74,72);
+        MoveToEx(memory,27,66,nullptr); LineTo(memory,43,49); LineTo(memory,54,60); LineTo(memory,62,53); LineTo(memory,70,64);
+        SelectObject(memory,oldPen);
+        DeleteObject(pen);
+        SelectObject(memory,old);
+        ImageList_Add(g_thumbnailList,bitmap,nullptr);
+        DeleteObject(bitmap);
+    }
+    if(memory) DeleteDC(memory);
+    if(screen) ReleaseDC(owner,screen);
+}
+static void setThumbnailView(bool enabled) {
+    if(enabled && g_mode!=1) {
+        statusText(L"Switch to Photos before enabling thumbnail view");
+        return;
+    }
+    if(!g_list) return;
+    g_thumbnailView=enabled;
+    LONG_PTR style=GetWindowLongPtrW(g_list,GWL_STYLE);
+    style&=~LVS_TYPEMASK;
+    style|=enabled?LVS_ICON:LVS_REPORT;
+    SetWindowLongPtrW(g_list,GWL_STYLE,style);
+    ListView_SetImageList(g_list,enabled?g_thumbnailList:nullptr,LVSIL_NORMAL);
+    if(enabled) ListView_SetIconSpacing(g_list,148,140);
+    ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+    if(!g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
+    if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size())
+        g_tabs[(size_t)g_activeTab].thumbnails=enabled;
+    statusText(enabled?L"Photo thumbnails view":L"Details view");
 }
 static std::vector<fs::path> selectedPaths() {
     std::vector<fs::path> paths;
@@ -473,7 +573,7 @@ static void refresh(fs::path p) {
     if(ec) g_current=p;
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
-        tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText;
+        tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
         tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
         updateTabLabel();
     }
@@ -795,7 +895,7 @@ static void navigateForward() {
 static void saveActiveTab() {
     if(g_activeTab<0 || (size_t)g_activeTab>=g_tabs.size()) return;
     TabState& tab=g_tabs[(size_t)g_activeTab];
-    tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText;
+    tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
     tab.backHistory=g_backHistory; tab.forwardHistory=g_forwardHistory;
 }
 static void restoreTab(int index) {
@@ -806,6 +906,7 @@ static void restoreTab(int index) {
     g_current=tab.path;
     g_mode=tab.mode;
     g_searchText=tab.search;
+    setThumbnailView(tab.thumbnails);
     g_backHistory=tab.backHistory;
     g_forwardHistory=tab.forwardHistory;
     if(g_search) {
@@ -1187,10 +1288,12 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_search,width-300,10,290,28,TRUE);
     int bodyTop=152, bodyHeight=max(80,height-190), listWidth=max(220,width*42/100);
     MoveWindow(g_list,10,bodyTop,listWidth,bodyHeight,TRUE);
-    ListView_SetColumnWidth(g_list,0,max(120,listWidth*42/100));
-    ListView_SetColumnWidth(g_list,1,max(70,listWidth*20/100));
-    ListView_SetColumnWidth(g_list,2,max(70,listWidth*15/100));
-    ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
+    if(!g_thumbnailView) {
+        ListView_SetColumnWidth(g_list,0,max(120,listWidth*42/100));
+        ListView_SetColumnWidth(g_list,1,max(70,listWidth*20/100));
+        ListView_SetColumnWidth(g_list,2,max(70,listWidth*15/100));
+        ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
+    }
     MoveWindow(g_preview,listWidth+20,bodyTop,max(100,width-listWidth-30),bodyHeight,TRUE);
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
@@ -1262,6 +1365,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_STRING,CMD_ACTUAL,L"Actual size\t1");
         AppendMenuW(view,MF_STRING,CMD_ROTATE,L"Rotate clockwise\tR");
         AppendMenuW(view,MF_STRING,CMD_SLIDESHOW,L"Start / Stop slideshow\tF5");
+        AppendMenuW(view,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(view,MF_STRING,CMD_VIEW_DETAILS,L"Details view");
+        AppendMenuW(view,MF_STRING,CMD_VIEW_THUMBNAILS,L"Photo thumbnails");
         AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
         AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)view,L"View");
@@ -1281,6 +1387,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         ListView_SetBkColor(g_list,RGB(24,24,24));
         ListView_SetTextBkColor(g_list,RGB(24,24,24));
         ListView_SetTextColor(g_list,RGB(238,238,238));
+        createThumbnailImageList(w);
         const wchar_t* columns[]={L"Name",L"Type",L"Size",L"Date modified"};
         const int widths[]={210,95,90,145};
         for(int i=0;i<4;i++) {
@@ -1334,6 +1441,34 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(a==TIMER_SLIDESHOW) { slideshowTick(); return 0; }
         if(a==TIMER_SEARCH_DEBOUNCE) { KillTimer(w,TIMER_SEARCH_DEBOUNCE); refresh(g_current); return 0; }
         break;
+    case WM_THUMBNAIL_COMPLETE: {
+        std::unique_ptr<ThumbnailResult> result(reinterpret_cast<ThumbnailResult*>(b));
+        if(!result) return 0;
+        const std::wstring key=result->path.wstring();
+        g_thumbnailPending.erase(key);
+        if(result->generation!=g_thumbnailGeneration.load()) {
+            if(result->bitmap) DeleteObject(result->bitmap);
+            return 0;
+        }
+        if(SUCCEEDED(result->hr) && result->bitmap && g_thumbnailList) {
+            if(g_thumbnailCache.size()>=256) {
+                ImageList_RemoveAll(g_thumbnailList);
+                g_thumbnailCache.clear();
+                g_thumbnailFailed.clear();
+            }
+            const int index=ImageList_Add(g_thumbnailList,result->bitmap,nullptr);
+            DeleteObject(result->bitmap);
+            result->bitmap=nullptr;
+            if(index>=0) g_thumbnailCache[key]=index;
+            else g_thumbnailFailed.insert(key);
+        } else {
+            if(result->bitmap) DeleteObject(result->bitmap);
+            g_thumbnailFailed.insert(key);
+            if(g_thumbnailFailed.size()>512) g_thumbnailFailed.clear();
+        }
+        if(g_thumbnailView && !g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
+        return 0;
+    }
     case WM_NOTIFY: {
         NMHDR* header=reinterpret_cast<NMHDR*>(b);
         if(header && header->hwndFrom==g_tabsControl && header->code==TCN_SELCHANGE) { switchTab(TabCtrl_GetCurSel(g_tabsControl)); return 0; }
@@ -1351,6 +1486,17 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             }
             if(header->code==LVN_GETDISPINFOW) {
                 auto* info=reinterpret_cast<NMLVDISPINFOW*>(b);
+                if((info->item.mask&LVIF_IMAGE) && g_thumbnailView &&
+                   info->item.iItem>=0 && (size_t)info->item.iItem<g_entries.size()) {
+                    const ScanEntry& item=g_entries[(size_t)info->item.iItem];
+                    const std::wstring key=item.path.wstring();
+                    auto cached=g_thumbnailCache.find(key);
+                    if(cached!=g_thumbnailCache.end()) info->item.iImage=cached->second;
+                    else {
+                        info->item.iImage=0;
+                        if(!item.isDirectory && imageExt(item.path.extension().wstring())) requestThumbnail(item.path);
+                    }
+                }
                 if((info->item.mask&LVIF_TEXT) && info->item.iItem>=0 && (size_t)info->item.iItem<g_entries.size()) {
                     const ScanEntry& item=g_entries[(size_t)info->item.iItem];
                     const std::wstring* value=&item.name;
@@ -1405,6 +1551,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_ACTUAL) actualImageSize();
         else if(id==CMD_ROTATE) rotateImageClockwise();
         else if(id==CMD_SLIDESHOW) toggleSlideshow();
+        else if(id==CMD_VIEW_DETAILS) setThumbnailView(false);
+        else if(id==CMD_VIEW_THUMBNAILS) setThumbnailView(true);
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
         else if(id==CMD_BACK) navigateBack();
@@ -1420,7 +1568,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_PASTE) pasteFiles();
         else if(id>=ID_BREADCRUMB_BASE && (size_t)(id-ID_BREADCRUMB_BASE)<g_breadcrumbPaths.size()) navigateTo(g_breadcrumbPaths[(size_t)(id-ID_BREADCRUMB_BASE)]);
         else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
-        else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
+        else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; if(g_mode!=1 && g_thumbnailView) setThumbnailView(false); refresh(g_current); }
         else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_GO) { int n=GetWindowTextLengthW(g_address); std::wstring p((size_t)n+1,L'\0'); GetWindowTextW(g_address,p.data(),n+1); p.resize(n); navigateTo(p); }
         else if(id==ID_OPEN) openSelected();
@@ -1444,10 +1592,13 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
     case WM_DESTROY:
+        ++g_thumbnailGeneration;
         KillTimer(w,TIMER_SEARCH_DEBOUNCE);
         stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
         if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
+        if(g_thumbnailList) { ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
+        g_thumbnailCache.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(w,m,a,b);
@@ -1538,6 +1689,20 @@ static int runFileOpsSelfTest() {
     fs::remove_all(folder);
     return 0;
 }
+static int runThumbnailSelfTest(const fs::path& path) {
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};
+    if(!InitCommonControlsEx(&controls)) return 1;
+    HBITMAP bitmap=nullptr;
+    HRESULT hr=loadShellThumbnail(path,bitmap);
+    if(FAILED(hr) || !bitmap) return 2;
+    HIMAGELIST list=ImageList_Create(96,96,ILC_COLOR32,1,1);
+    if(!list) { DeleteObject(bitmap); return 3; }
+    const int index=ImageList_Add(list,bitmap,nullptr);
+    DeleteObject(bitmap);
+    const int count=ImageList_GetImageCount(list);
+    ImageList_Destroy(list);
+    return index>=0 && count==1?0:4;
+}
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     g_instance=h;
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -1559,6 +1724,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--listview-test")==0) { int result=runListViewSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--fileops-test")==0) { int result=runFileOpsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
+    if(argv && argc>=3 && _wcsicmp(argv[1],L"--thumbnail-test")==0) { int result=runThumbnailSelfTest(fs::path(argv[2])); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);

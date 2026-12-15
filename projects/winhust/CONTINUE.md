@@ -12,13 +12,14 @@ Updated: 2026-12-16
 ## Current Windows preview
 
 The native Win32 x64 preview is built by GitHub Actions. It currently includes:
-- Multiple Explorer tabs, with independent folder, search, media-filter, and Back/Forward history state.
+- Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, and Back/Forward history state.
 - New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
 - Browse folders and drives, with Back/Forward/Up navigation and clickable path breadcrumbs.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.
 - Column sorting, with directories kept before files.
 - Debounced filename search and Photos/Videos filters.
+- An optional Photos icon/thumbnail gallery using the Windows Shell thumbnail cache and a bounded 256-image in-memory cache. Thumbnails load asynchronously and failed results are cached to avoid repeated work.
 - Multi-selection, Recycle Bin deletion of all selected items, and copying multiple paths as newline-separated text.
 - New folder and rename commands, with a modal input prompt and validation for invalid Windows names and reserved device names.
 - Copy and Move to folder-picker workflows using Windows Shell progress UI, collision-safe destination renaming, and rejection of recursive self-copy/move targets.
@@ -30,19 +31,19 @@ The native Win32 x64 preview is built by GitHub Actions. It currently includes:
 - Playback menu controls and Space/Escape shortcuts.
 - Context menu for Open, Rename, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
 
-The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB.
+The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB. The thumbnail cache is capped at 256 images.
 
-CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, and MFPlay initialization. EXIF metadata display is not yet covered by a camera-tagged image fixture. CI does not test every codec or replace interactive testing on a real desktop.
+CI checks main-window startup, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, Shell thumbnail retrieval from a generated BMP, and MFPlay initialization. EXIF metadata display is not yet covered by a camera-tagged image fixture. CI does not test every codec or replace interactive testing on a real desktop.
 
 This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
 
 ## Build
 
-`.github/workflows/winhust-preview.yml` locates Visual Studio, builds `dist/WinHust.exe`, runs startup/WIC/ListView/Tab/FileOps/MFPlay smoke checks, and uploads `WinHust-Windows-x64-preview`.
+`.github/workflows/winhust-preview.yml` locates Visual Studio, builds `dist/WinHust.exe`, runs startup/WIC/ListView/Tab/FileOps/Thumbnail/MFPlay smoke checks, and uploads `WinHust-Windows-x64-preview`.
 
 ## Next steps
 
-1. Add a thumbnail cache and gallery view for Photos.
+1. Add thumbnail cache eviction that preserves visible entries and test gallery scrolling on a real desktop.
 2. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
 3. Test real video playback on Windows 10/11 with different codecs.
 4. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
