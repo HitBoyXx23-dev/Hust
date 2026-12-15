@@ -21,9 +21,9 @@ A PowerShell static source-invariant check runs in CI. It is a regression guard 
 
 ## Current Windows preview
 
-The native Win32 x64 preview is built by GitHub Actions. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367
+The native Win32 x64 preview is built by GitHub Actions. The current UI includes a Quick access and This PC sidebar populated from Windows Known Folders and available drives. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493
 
-Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367/artifacts/16916101962
+Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493/artifacts/16916682200
 
 It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, hidden-item visibility, sort column/direction, selected paths, focused item, and Back/Forward history state.
@@ -51,7 +51,7 @@ The ListView uses LVS_OWNERDATA, so it requests visible row text on demand inste
 
 CI checks main-window startup, Quick access/This PC tree construction and selection mapping, safe invalid-path/history handling, synchronous and asynchronous WIC BMP decoding, virtual ListView creation with a 100,000-item virtual count and four columns, tab-control creation, independent tab state restoration and close behavior, breadcrumb navigation, multi-selection state, folder creation/rename/path-boundary helpers, CF_HDROP clipboard encoding, Shell thumbnail retrieval from a generated BMP, playback trackbar creation/ranges, and MFPlay initialization. The seek/volume controls are created and range-tested in CI; media-open failures are surfaced instead of leaving the preview stuck. End-to-end playback, seeking, and codec compatibility still require real media testing on a desktop.
 
-This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hust compiler and Windows FFI remain a separate milestone.
+This is a temporary C++ Win32 implementation, not yet compiled from Hust. The latest navigation-tree smoke test and all existing CI checks pass. The Hust compiler and Windows FFI remain a separate milestone.
 
 ## Build
 
@@ -62,6 +62,7 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 1. Test thumbnail gallery scrolling and video playback on a real Windows desktop.
    - Explorer sort restoration now reapplies selected state first and focused state last; CI tests both retained and missing primary-focus paths.
 2. Connect the Hust workspace/tab model to the native window host and add executable state tests.
+   - Quick access/This PC navigation tree is now present, follows the active location, and refreshes on device arrival/removal.
 3. Implement and test the native platform adapters declared in NATIVE_CONTRACT.md.
 4. Add a real Hust compiler/type-check step for these source modules when the toolchain supports the required language subset.
 

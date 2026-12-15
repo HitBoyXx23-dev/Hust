@@ -37,9 +37,9 @@ The current Windows x64 preview is a native Win32 application prototype written 
 
 The [WinHust native preview workflow](https://github.com/HitBoyXx23-dev/Hust/actions/workflows/winhust-preview.yml) builds the x64 executable and packages it with `CONTINUE.md`.
 
-Latest successful build: [GitHub Actions run 49615165367](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367)
+Latest successful build: [GitHub Actions run 49618248493](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493)
 
-Download: [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49615165367/artifacts/16916101962)
+Download: [WinHust Windows x64 preview artifact](https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493/artifacts/16916682200)
 
 ## CI coverage
 
