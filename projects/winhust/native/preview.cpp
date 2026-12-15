@@ -179,6 +179,29 @@ public:
         }
     }
 };
+static int runWicSelfTest(const fs::path& path) {
+    if(!loadWicImage(path)) return 1;
+    return (g_imageWidth>0 && g_imageHeight>0 && !g_pixels.empty()) ? 0 : 2;
+}
+static int runMfSelfTest() {
+    HRESULT startup=MFStartup(MF_VERSION,MFSTARTUP_FULL);
+    if(FAILED(startup)) return 1;
+    HWND target=CreateWindowExW(0,L"STATIC",L"WinHust MF test",WS_POPUP,
+                                0,0,16,16,nullptr,nullptr,g_instance,nullptr);
+    if(!target) { MFShutdown(); return 2; }
+    auto* callback=new(std::nothrow) PlayerCallback();
+    if(!callback) { DestroyWindow(target); MFShutdown(); return 3; }
+    IMFPMediaPlayer* player=nullptr;
+    HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,target,&player);
+    callback->Release();
+    if(SUCCEEDED(hr) && player) {
+        player->Shutdown();
+        player->Release();
+    }
+    DestroyWindow(target);
+    MFShutdown();
+    return SUCCEEDED(hr) ? 0 : 4;
+}
 static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
     if(!g_mfReady) { statusText(L"Media Foundation could not initialize on this PC."); return false; }
@@ -316,6 +339,21 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     g_instance=h;
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     g_comReady=SUCCEEDED(com);
+    int argc=0;
+    LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(argv && argc>=3 && _wcsicmp(argv[1],L"--wic-test")==0) {
+        int result=runWicSelfTest(fs::path(argv[2]));
+        LocalFree(argv);
+        if(g_comReady) CoUninitialize();
+        return result;
+    }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
+        int result=runMfSelfTest();
+        LocalFree(argv);
+        if(g_comReady) CoUninitialize();
+        return result;
+    }
+    if(argv) LocalFree(argv);
     HRESULT mf=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     g_mfReady=SUCCEEDED(mf);
     WNDCLASSW preview{}; preview.hInstance=h; preview.lpfnWndProc=previewProc;

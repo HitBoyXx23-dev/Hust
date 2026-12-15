@@ -35,6 +35,19 @@ jobs:
             $p.Refresh()
             if ($p.HasExited -or $p.MainWindowHandle -eq 0) { throw "Preview did not open a window" }
           } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id } }
+          Add-Type -AssemblyName System.Drawing
+          $bmpPath = Join-Path $PWD 'dist\wic-self-test.bmp'
+          $bitmap = New-Object System.Drawing.Bitmap 32, 24
+          try {
+            $bitmap.SetPixel(4, 4, [System.Drawing.Color]::Red)
+            $bitmap.SetPixel(20, 12, [System.Drawing.Color]::Blue)
+            $bitmap.Save($bmpPath, [System.Drawing.Imaging.ImageFormat]::Bmp)
+          } finally { $bitmap.Dispose() }
+          & ./dist/WinHust.exe --wic-test $bmpPath
+          if ($LASTEXITCODE -ne 0) { throw "WIC image decode self-test failed: $LASTEXITCODE" }
+          & ./dist/WinHust.exe --mf-test
+          if ($LASTEXITCODE -ne 0) { throw "Media Foundation player initialization self-test failed: $LASTEXITCODE" }
+          Remove-Item $bmpPath -ErrorAction SilentlyContinue
           Copy-Item projects/winhust/CONTINUE.md dist/
       - uses: actions/upload-artifact@v4
         with:
