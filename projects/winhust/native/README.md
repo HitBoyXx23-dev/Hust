@@ -4,7 +4,7 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 
 ## Current preview functionality
 
-- Browse folders and drives using the Windows filesystem, with Back/Forward/Up history and cancellable background directory enumeration.
+- Browse folders and drives using the Windows filesystem, with Back/Forward/Up history and cancellable background directory enumeration and image decoding.
 - Directory scans return to the UI in batches/results without blocking the window; results are capped at 100,000 per folder to bound memory.
 - Filter the current directory to Photos or Videos.
 - Search visible filenames.
@@ -33,7 +33,7 @@ The GitHub Actions workflow `.github/workflows/winhust-preview.yml` builds x64 `
 
 ## Next steps
 
-1. Verify WIC image previews and Media Foundation playback on Windows 10 and 11.
+1. Verify asynchronous WIC image previews and Media Foundation playback on Windows 10 and 11.
 2. Move directory enumeration and thumbnail generation to cancellable workers.
 3. Add virtualized details view, tabs, breadcrumbs, file-operation progress, and rename.
 4. Add photo zoom/rotate/slideshow and media-library roots.

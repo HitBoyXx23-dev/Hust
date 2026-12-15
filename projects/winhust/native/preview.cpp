@@ -38,15 +38,18 @@ static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
+static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
 HINSTANCE g_instance=nullptr;
 struct ScanEntry { fs::path path; bool isDirectory=false; uintmax_t size=0; bool hasSize=false; };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
+struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::vector<BYTE> pixels; };
 fs::path g_current;
 std::vector<ScanEntry> g_entries;
 std::vector<fs::path> g_backHistory, g_forwardHistory;
 std::atomic<uint64_t> g_scanGeneration{0};
+std::atomic<uint64_t> g_imageGeneration{0};
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
 std::wstring g_searchText;
@@ -80,13 +83,13 @@ static void stopPlayer() {
     g_videoPlaying=false; g_videoLoaded=false;
 }
 static void clearPreview(const std::wstring& text) {
+    ++g_imageGeneration;
     stopPlayer();
     g_pixels.clear(); g_imageWidth=0; g_imageHeight=0; g_previewText=text;
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
 }
-static bool loadWicImage(const fs::path& path) {
-    clearPreview(L"Loading image...");
+static HRESULT decodeWicImage(const fs::path& path,std::vector<BYTE>& decoded,UINT& width,UINT& height) {
     IWICImagingFactory* factory=nullptr;
     IWICBitmapDecoder* decoder=nullptr;
     IWICBitmapFrameDecode* frame=nullptr;
@@ -99,11 +102,9 @@ static bool loadWicImage(const fs::path& path) {
     if(SUCCEEDED(hr)) hr=factory->CreateFormatConverter(&converter);
     if(SUCCEEDED(hr)) hr=converter->Initialize(frame,GUID_WICPixelFormat32bppBGRA,
                                 WICBitmapDitherTypeNone,nullptr,0.0,WICBitmapPaletteTypeCustom);
-    UINT width=0,height=0;
     if(SUCCEEDED(hr)) hr=converter->GetSize(&width,&height);
     if(SUCCEEDED(hr) && (width==0||height==0||width>30000||height>30000||
                          (uint64_t)width*height*4>512ull*1024*1024)) hr=E_OUTOFMEMORY;
-    std::vector<BYTE> decoded;
     if(SUCCEEDED(hr)) {
         decoded.resize((size_t)width*(size_t)height*4);
         hr=converter->CopyPixels(nullptr,width*4,(UINT)decoded.size(),decoded.data());
@@ -112,6 +113,12 @@ static bool loadWicImage(const fs::path& path) {
     if(frame) frame->Release();
     if(decoder) decoder->Release();
     if(factory) factory->Release();
+    return hr;
+}
+static bool loadWicImage(const fs::path& path) {
+    clearPreview(L"Loading image...");
+    std::vector<BYTE> decoded; UINT width=0,height=0;
+    HRESULT hr=decodeWicImage(path,decoded,width,height);
     if(FAILED(hr)) {
         clearPreview(L"Could not decode this image. It may need a Windows codec.");
         statusText(L"Image preview failed. Double-click to open with another app.");
@@ -124,13 +131,36 @@ static bool loadWicImage(const fs::path& path) {
     statusText(path.filename().wstring()+L" | "+std::to_wstring(width)+L" x "+std::to_wstring(height));
     return true;
 }
+static void loadWicImageAsync(const fs::path& path) {
+    clearPreview(L"Loading image...");
+    const uint64_t generation=++g_imageGeneration;
+    const HWND target=g_main;
+    try {
+        std::thread([generation,path,target]() {
+            auto result=std::make_unique<ImageResult>();
+            result->generation=generation;
+            result->path=path;
+            HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+            if(SUCCEEDED(com)) {
+                result->hr=decodeWicImage(path,result->pixels,result->width,result->height);
+                CoUninitialize();
+            } else result->hr=com;
+            if(g_imageGeneration.load()!=generation) return;
+            ImageResult* completed=result.release();
+            if(!PostMessageW(target,WM_IMAGE_COMPLETE,0,reinterpret_cast<LPARAM>(completed))) delete completed;
+        }).detach();
+    } catch(const std::exception&) {
+        clearPreview(L"Could not start image decoder");
+        statusText(L"Could not start background image decode");
+    }
+}
 static void showSelection() {
     LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
     if(index<0||(size_t)index>=g_entries.size()) { clearPreview(L"Select a photo or video to preview"); return; }
     const ScanEntry& item=g_entries[(size_t)index];
     const fs::path path=item.path;
     if(item.isDirectory) { clearPreview(L"Folder"); return; }
-    if(imageExt(path.extension().wstring())) { loadWicImage(path); return; }
+    if(imageExt(path.extension().wstring())) { loadWicImageAsync(path); return; }
     if(videoExt(path.extension().wstring())) {
         clearPreview(L"Video selected. Double-click to play in this window.");
         statusText(path.filename().wstring()+L" | Double-click to play");
@@ -491,6 +521,22 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))) refresh(home); else refresh(L"C:\\");
         return 0;
     }
+    case WM_IMAGE_COMPLETE: {
+        std::unique_ptr<ImageResult> result(reinterpret_cast<ImageResult*>(b));
+        if(!result || result->generation!=g_imageGeneration.load()) return 0;
+        if(FAILED(result->hr)) {
+            clearPreview(L"Could not decode this image. It may need a Windows codec.");
+            statusText(L"Image preview failed. Double-click to open with another app.");
+            return 0;
+        }
+        g_pixels=std::move(result->pixels);
+        g_imageWidth=result->width; g_imageHeight=result->height;
+        g_zoom=1.0; g_panX=0.0; g_panY=0.0;
+        g_previewText=result->path.filename().wstring();
+        InvalidateRect(g_preview,nullptr,TRUE);
+        statusText(result->path.filename().wstring()+L" | "+std::to_wstring(g_imageWidth)+L" x "+std::to_wstring(g_imageHeight));
+        return 0;
+    }
     case WM_SCAN_COMPLETE: {
         std::unique_ptr<ScanResult> result(reinterpret_cast<ScanResult*>(b));
         if(!result || result->generation!=g_scanGeneration.load()) return 0;
@@ -545,7 +591,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
     case WM_DESTROY:
-        ++g_scanGeneration;
+        ++g_scanGeneration; ++g_imageGeneration;
         if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
         PostQuitMessage(0); return 0;
     }

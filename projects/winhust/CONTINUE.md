@@ -13,15 +13,16 @@ Updated: 2026-12-15
 
 The native Win32 x64 preview has passed CI for startup, WIC BMP decoding, and MFPlay initialization. Current functionality:
 - Browse folders and drives, with Back/Forward/Up history.
-- Cancellable background folder enumeration, with a 100,000-item display cap.
+- Cancellable background folder enumeration, capped at 100,000 visible items.
 - Filename search, Photos/Videos filters, directories-first sorting, and file sizes.
-- WIC photo preview, fit/actual-size, wheel zoom, drag-to-pan, and clockwise rotation.
+- Asynchronous WIC image decoding with generation IDs to discard stale results.
+- Photo fit/actual-size, wheel zoom, drag-to-pan, and clockwise rotation.
 - Media Foundation MFPlay video playback in the preview pane, subject to codecs.
 - Playback menu controls and Space/Escape shortcuts.
 - Context menu for Open, Copy path, and Recycle Bin.
 - Confirmed Recycle Bin delete and clipboard path copy.
 
-The background scan uses generation IDs to ignore stale results when the user changes folders or filters quickly. It caps displayed entries at 100,000 to avoid unbounded list growth.
+Folder enumeration and image decoding run off the UI thread. Generation IDs cancel obsolete work when the user navigates or selects another image. Directory results are capped at 100,000 and decoded images at 512 MiB.
 
 CI checks main-window startup, WIC BMP decoding, and MFPlay initialization. It does not test every media codec or replace interactive testing on a real desktop.
 
@@ -33,9 +34,9 @@ This is a temporary C++ Win32 implementation, not a Hust-compiled application. T
 
 ## Next steps
 
-1. Confirm background enumeration and cancellation compile and pass CI.
-2. Move WIC image decode off the UI thread with cancellation and bounded memory.
-3. Add tabs, breadcrumbs, details view, rename, copy/move progress, slideshow, and multiple media-library roots.
+1. Confirm asynchronous WIC decode and folder scan pass CI.
+2. Add EXIF orientation, slideshow, thumbnails, and multiple media-library roots.
+3. Add tabs, breadcrumbs, details view, rename, and copy/move progress.
 4. Test real video playback and image rendering on Windows 10/11 with different codecs.
 5. Benchmark against WinRust on identical hardware and datasets.
 6. Port tested behavior to Hust once the compiler supports the required Win32 ABI and native interfaces.
