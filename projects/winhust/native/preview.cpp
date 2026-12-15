@@ -1202,6 +1202,11 @@ static void switchTab(int index) {
     saveActiveTab();
     restoreTab(index);
 }
+static int adjacentTabIndex(int current,int count,int direction) {
+    if(count<=0 || current<0 || current>=count) return -1;
+    const int step=direction<0?-1:1;
+    return (current+step+count)%count;
+}
 static void createTab() {
     saveActiveTab();
     TabState tab; tab.path=g_current; tab.mode=0; tab.search=L"";
@@ -1242,6 +1247,12 @@ static bool handleShortcut(WPARAM key) {
     const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
     const bool alt=(GetKeyState(VK_MENU)&0x8000)!=0;
     if(key=='T' && control) { createTab(); return true; }
+    if(control && (key==VK_TAB || key==VK_PRIOR || key==VK_NEXT)) {
+        const int direction=(key==VK_PRIOR || (key==VK_TAB && shift))?-1:1;
+        const int next=adjacentTabIndex(g_activeTab,(int)g_tabs.size(),direction);
+        if(next>=0) switchTab(next);
+        return true;
+    }
     if(key=='H' && control) { toggleHiddenItems(); return true; }
     if(key=='W' && control) { closeTab(); return true; }
     if(key=='A' && control) { ListView_SetItemState(g_list,-1,LVIS_SELECTED,LVIS_SELECTED); return true; }
@@ -2060,6 +2071,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     return DefWindowProcW(w,m,a,b);
 }
 static int runTabsSelfTest() {
+    if(adjacentTabIndex(0,2,-1)!=1 || adjacentTabIndex(1,2,1)!=0 ||
+       adjacentTabIndex(0,0,1)!=-1 || adjacentTabIndex(2,2,1)!=-1) return 17;
     HWND window=CreateWindowW(L"WinHustWindow",L"WinHust tab test",WS_OVERLAPPEDWINDOW,
                               0,0,900,600,nullptr,nullptr,g_instance,nullptr);
     if(!window) return 1;

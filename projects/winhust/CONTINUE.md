@@ -28,7 +28,7 @@ Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/run
 It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, hidden-item visibility, sort column/direction, selected paths, focused item, and Back/Forward history state.
 - New/Close tab buttons and File menu commands; Ctrl+T and Ctrl+W shortcuts.
-- Standard shortcuts: Ctrl+A select all, Ctrl+C/X/V file copy/cut/paste, Ctrl+H show hidden items, Ctrl+L address bar, Ctrl+F search, Ctrl+1/2/3 file filters, F2 rename, F5 refresh, F6 slideshow, Delete recycle, Enter open, Alt+Enter Properties, Backspace Up, and Alt+Left/Right history.
+- Standard shortcuts: Ctrl+A select all, Ctrl+C/X/V file copy/cut/paste, Ctrl+H show hidden items, Ctrl+Tab/Shift+Tab and Ctrl+PageUp/PageDown switch tabs, Ctrl+L address bar, Ctrl+F search, Ctrl+1/2/3 file filters, F2 rename, F5 refresh, F6 slideshow, Delete recycle, Enter open, Alt+Enter Properties, Backspace Up, and Alt+Left/Right history.
 - Browse folders and drives, with Back/Forward/Up navigation and clickable path breadcrumbs.
 - Cancellable background folder enumeration, capped at 100,000 visible items.
 - A virtualized Windows Details/ListView control with Name, Type, Size, and Date modified columns.

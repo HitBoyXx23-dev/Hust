@@ -8,6 +8,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Double-clicking a directory navigates inside WinHust rather than launching a second Explorer window.
 - Navigate back, forward, parent, and direct path entry.
 - Open multiple tabs and restore the selected tab after closing another.
+- Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+PageDown, and Ctrl+PageUp cycle tabs and wrap at either end.
 - Verify each tab retains its own location, filter, sort column/direction, layout, selection, focused item, and Back/Forward history.
 - Switching tabs restores selected paths and the focused row after the asynchronous directory scan completes.
 - Refreshing the same folder preserves still-visible selection; changing folders or filters clears stale selection.

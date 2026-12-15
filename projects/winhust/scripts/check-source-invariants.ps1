@@ -92,6 +92,8 @@ Assert-Contains $preview 'setPlaybackControlsVisible(false)' 'non-video preview 
 Assert-Contains $preview 'ShowWindow(g_seek,command)' 'seek control visibility is managed'
 Assert-Contains $preview 'findAdjacentPhotoIndex' 'photo navigation skips non-image files'
 Assert-Contains $preview 'restoreSelectionByPath' 'native Explorer sorting restores all selected paths'
+Assert-Contains $preview 'adjacentTabIndex' 'tab cycling wraps in both directions and rejects invalid state'
+Assert-Contains $preview 'key==VK_TAB || key==VK_PRIOR || key==VK_NEXT' 'Ctrl+Tab and Ctrl+PageUp/PageDown navigate tabs'
 Assert-Contains $preview 'ShellExecuteExW(&execute)' 'file properties open through the Windows shell properties verb'
 Assert-Contains $preview 'includeFileByHiddenSetting' 'hidden file filtering has a testable attribute predicate'
 Assert-Contains $preview 'FILE_ATTRIBUTE_HIDDEN' 'hidden files are filtered using Windows file attributes'

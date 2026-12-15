@@ -6,7 +6,7 @@ The current Windows x64 preview is a native Win32 application prototype written 
 
 ### Explorer
 
-- Multiple tabs with independent folder, filter, search, hidden-item visibility, sort column/direction, selection, focused item, and Back/Forward history.
+- Multiple tabs with independent folder, filter, search, hidden-item visibility, sort column/direction, selection, focused item, and Back/Forward history. Ctrl+Tab/Shift+Tab and Ctrl+PageUp/PageDown cycle tabs.
 - Drive and folder browsing, address-bar navigation, clickable breadcrumbs, and cancellable background enumeration.
 - Virtualized Details/ListView with Name, Type, Size, and Date modified columns; up to 100,000 visible entries per folder.
 - Debounced filename search and Files, Photos, and Videos filters.
