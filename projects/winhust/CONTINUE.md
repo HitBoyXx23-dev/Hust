@@ -3,6 +3,7 @@
 Updated: 2026-12-16
 
 ## Latest native preview reliability pass
+The active folder now uses a blocking Windows change-notification worker with a stop event, generation-checked UI messages, and a 250 ms debounce. Create/rename/size/write/attribute changes automatically trigger a rescan. The watcher is stopped and joined before navigation or window shutdown, and CI verifies a real file created after the initial scan appears without pressing Refresh.
 
 The playback and search debounce timers now use distinct IDs, with a compile-time assertion preventing a future collision. Common-controls initialization now explicitly includes trackbars, and CI creates both playback sliders and verifies their ranges. MFPlay asynchronous failures from media creation, setting the media item, or starting playback are sent back to the UI and produce a clear error instead of leaving the player stuck in a loading state.
 
@@ -21,9 +22,9 @@ A PowerShell static source-invariant check runs in CI. It is a regression guard 
 
 ## Current Windows preview
 
-The native Win32 x64 preview is built by GitHub Actions. The current UI includes a Quick access and This PC sidebar populated from Windows Known Folders and available drives. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493
+The native Win32 x64 preview is built by GitHub Actions. The current UI includes a Quick access and This PC sidebar populated from Windows Known Folders and available drives. Latest successful run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49619954021
 
-Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49618248493/artifacts/16916682200
+Latest downloadable artifact: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49619954021/artifacts/16918570550
 
 It currently includes:
 - Multiple Explorer tabs, with independent folder, search, media-filter, thumbnail-view, hidden-item visibility, sort column/direction, selected paths, focused item, and Back/Forward history state.
