@@ -1760,7 +1760,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
         stopPlayer();
-        if(g_thumbnailList) { ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
+        if(g_thumbnailList) { if(g_list) ListView_SetImageList(g_list,nullptr,LVSIL_NORMAL); ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
         g_thumbnailCache.clear(); g_thumbnailLru.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
     }
