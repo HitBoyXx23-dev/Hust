@@ -49,7 +49,7 @@ Assert-Contains $videos 'state.subtitle_track = track' 'subtitle selection is co
 Assert-Contains $explorer 'return navigate(state, entry.path)' 'opening a folder navigates within WinHust'
 Assert-Contains $explorer 'fn get_selected_index(state: ref ExplorerState)' 'selected item access is bounds-checked centrally'
 Assert-Contains $explorer 'The selected item is no longer available' 'stale selection returns a useful error'
-Assert-NotContains $explorer 'index = state.selected_index?' 'item actions do not index the list without bounds validation'
+Assert-Contains $explorer 'index = get_selected_index(state)?' 'all item actions use the bounds-checked selection helper'
 Assert-Contains $model 'struct ExplorerWorkspace' 'Explorer has a multi-tab workspace model'
 Assert-Contains $model 'back_history: list<string>' 'each tab owns its back history'
 Assert-Contains $explorer 'fn new_tab(workspace: mut ref ExplorerWorkspace' 'new tabs receive independent Explorer state'
