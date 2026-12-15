@@ -23,7 +23,7 @@ jobs:
           $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
           if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found: $vcvars" }
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $command = 'call "' + $vcvars + '" && cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib windowscodecs.lib mfplay.lib mfplat.lib mfuuid.lib ole32.lib'
+          $command = 'call "' + $vcvars + '" && cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib windowscodecs.lib mfplay.lib mfplat.lib mfuuid.lib ole32.lib comctl32.lib'
           cmd.exe /d /s /c $command
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test
@@ -47,6 +47,8 @@ jobs:
           if ($wic.ExitCode -ne 0) { throw "WIC image decode self-test failed: exit $($wic.ExitCode)" }
           $asyncWic = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList @('--wic-async-test', $bmpPath) -Wait -PassThru
           if ($asyncWic.ExitCode -ne 0) { throw "Asynchronous WIC decode self-test failed: exit $($asyncWic.ExitCode)" }
+          $listView = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--listview-test' -Wait -PassThru
+          if ($listView.ExitCode -ne 0) { throw "Virtual ListView self-test failed: exit $($listView.ExitCode)" }
           $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru
           if ($mf.ExitCode -ne 0) { throw "Media Foundation player initialization self-test failed: exit $($mf.ExitCode)" }
           Remove-Item $bmpPath -ErrorAction SilentlyContinue

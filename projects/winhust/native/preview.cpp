@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <wincodec.h>
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <thread>
 #include <memory>
+#include <cwchar>
 
 #pragma comment(lib, "windowscodecs.lib")
 #pragma comment(lib, "mfplay.lib")
@@ -26,6 +28,7 @@
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "comctl32.lib")
 
 namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
@@ -37,13 +40,21 @@ static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77;
+static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
+static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
 HINSTANCE g_instance=nullptr;
-struct ScanEntry { fs::path path; bool isDirectory=false; uintmax_t size=0; bool hasSize=false; };
+struct ScanEntry {
+    fs::path path;
+    std::wstring name, nameKey, type, sizeText, modifiedText;
+    uint64_t size=0;
+    FILETIME modified{};
+    bool isDirectory=false, hasSize=false, hasModified=false;
+};
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
 struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::vector<BYTE> pixels; };
 fs::path g_current;
@@ -53,6 +64,8 @@ std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
 WNDPROC g_oldListProc=nullptr;
 int g_mode=0;
+int g_sortColumn=SORT_NAME;
+bool g_sortAscending=true;
 std::wstring g_searchText;
 std::vector<BYTE> g_pixels;
 UINT g_imageWidth=0, g_imageHeight=0;
@@ -79,6 +92,48 @@ static bool videoExt(const std::wstring& e) {
            x==L".mkv"||x==L".webm"||x==L".mpeg"||x==L".mpg"||x==L".3gp";
 }
 static void statusText(const std::wstring& s) { if(g_status) SetWindowTextW(g_status,s.c_str()); }
+static std::wstring formatSize(uint64_t bytes) {
+    if(bytes<1024) return std::to_wstring(bytes)+L" B";
+    const wchar_t* units[]={L"KB",L"MB",L"GB",L"TB"};
+    double value=(double)bytes;
+    int unit=-1;
+    do { value/=1024.0; ++unit; } while(value>=1024.0 && unit<3);
+    wchar_t buffer[64]{};
+    swprintf_s(buffer,L"%.1f %s",value,units[unit]);
+    return buffer;
+}
+static std::wstring formatModified(const FILETIME& modified) {
+    if(modified.dwLowDateTime==0 && modified.dwHighDateTime==0) return L"";
+    FILETIME local{};
+    SYSTEMTIME st{};
+    if(!FileTimeToLocalFileTime(&modified,&local) || !FileTimeToSystemTime(&local,&st)) return L"";
+    wchar_t date[64]{},time[64]{};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT,DATE_SHORTDATE,&st,nullptr,date,64,nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,TIME_NOSECONDS,&st,nullptr,time,64);
+    return std::wstring(date)+L" "+time;
+}
+static int compareText(const std::wstring& a,const std::wstring& b) {
+    int result=CompareStringOrdinal(a.c_str(),(int)a.size(),b.c_str(),(int)b.size(),TRUE);
+    return result==CSTR_LESS_THAN?-1:result==CSTR_GREATER_THAN?1:0;
+}
+static void sortEntries(std::vector<ScanEntry>& entries,int column,bool ascending) {
+    std::sort(entries.begin(),entries.end(),[column,ascending](const ScanEntry& a,const ScanEntry& b) {
+        if(a.isDirectory!=b.isDirectory) return a.isDirectory>b.isDirectory;
+        int cmp=0;
+        switch(column) {
+            case SORT_TYPE: cmp=compareText(a.type,b.type); break;
+            case SORT_SIZE: cmp=a.size<b.size?-1:a.size>b.size?1:0; break;
+            case SORT_MODIFIED: cmp=CompareFileTime(&a.modified,&b.modified); break;
+            default: cmp=compareText(a.nameKey,b.nameKey); break;
+        }
+        if(cmp==0) cmp=compareText(a.nameKey,b.nameKey);
+        return ascending?cmp<0:cmp>0;
+    });
+}
+static int selectedIndex() {
+    return g_list?ListView_GetNextItem(g_list,-1,LVNI_SELECTED):-1;
+}
+
 static void stopPlayer() {
     if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
     g_videoPlaying=false; g_videoLoaded=false;
@@ -191,7 +246,7 @@ static void loadWicImageAsync(const fs::path& path) {
     }
 }
 static void showSelection() {
-    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    LRESULT index=selectedIndex();
     if(index<0||(size_t)index>=g_entries.size()) { clearPreview(L"Select a photo or video to preview"); return; }
     const ScanEntry& item=g_entries[(size_t)index];
     const fs::path path=item.path;
@@ -211,17 +266,19 @@ static void refresh(fs::path p) {
     g_current=fs::weakly_canonical(p,ec);
     if(ec) g_current=p;
     SetWindowTextW(g_address,g_current.c_str());
-    SendMessageW(g_list,LB_RESETCONTENT,0,0);
+    ListView_SetItemCountEx(g_list,0,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
     g_entries.clear();
     clearPreview(L"Scanning folder...");
     const uint64_t generation=++g_scanGeneration;
     const fs::path folder=g_current;
     const int mode=g_mode;
-    const std::wstring query=g_searchText;
+    const std::wstring query=lower(g_searchText);
+    const int sortColumn=g_sortColumn;
+    const bool sortAscending=g_sortAscending;
     const HWND target=g_main;
     statusText(L"Scanning folder...");
     try {
-        std::thread([generation,folder,mode,query,target]() {
+        std::thread([generation,folder,mode,query,sortColumn,sortAscending,target]() {
             auto result=std::make_unique<ScanResult>();
             result->generation=generation;
             std::error_code error;
@@ -235,22 +292,31 @@ static void refresh(fs::path p) {
                 const std::wstring ext=q.extension().wstring();
                 if(!dir && mode==1 && !imageExt(ext)) continue;
                 if(!dir && mode==2 && !videoExt(ext)) continue;
-                if(!query.empty() && lower(q.filename().wstring()).find(lower(query))==std::wstring::npos) continue;
-                ScanEntry entry; entry.path=q; entry.isDirectory=dir;
-                if(!dir) {
-                    std::error_code sizeError;
-                    entry.size=fs::file_size(q,sizeError);
-                    entry.hasSize=!sizeError;
+                ScanEntry entry;
+                entry.path=q;
+                entry.name=q.filename().wstring();
+                entry.nameKey=lower(entry.name);
+                if(!query.empty() && entry.nameKey.find(query)==std::wstring::npos) continue;
+                entry.isDirectory=dir;
+                const std::wstring ext=q.extension().wstring();
+                entry.type=dir?L"File folder":(ext.empty()?L"File":lower(ext.substr(1))+L" file");
+                WIN32_FILE_ATTRIBUTE_DATA attributes{};
+                if(GetFileAttributesExW(q.c_str(),GetFileExInfoStandard,&attributes)) {
+                    entry.modified=attributes.ftLastWriteTime;
+                    entry.hasModified=true;
+                    entry.modifiedText=formatModified(entry.modified);
+                    if(!dir) {
+                        entry.size=((uint64_t)attributes.nFileSizeHigh<<32)|attributes.nFileSizeLow;
+                        entry.hasSize=true;
+                        entry.sizeText=formatSize(entry.size);
+                    }
                 }
                 result->entries.push_back(std::move(entry));
                 if(result->entries.size()>=100000) { result->truncated=true; break; }
             }
             if(g_scanGeneration.load()!=generation) return;
             result->failed=bool(error);
-            std::sort(result->entries.begin(),result->entries.end(),[](const ScanEntry& a,const ScanEntry& b) {
-                if(a.isDirectory!=b.isDirectory) return a.isDirectory>b.isDirectory;
-                return lower(a.path.filename().wstring())<lower(b.path.filename().wstring());
-            });
+            sortEntries(result->entries,sortColumn,sortAscending);
             ScanResult* completed=result.release();
             if(!PostMessageW(target,WM_SCAN_COMPLETE,0,reinterpret_cast<LPARAM>(completed))) delete completed;
         }).detach();
@@ -318,6 +384,26 @@ static int runWicAsyncSelfTest(const fs::path& path) {
     while(GetMessageW(&msg,nullptr,0,0)>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     g_main=nullptr;
     return (int)msg.wParam;
+}
+static int runListViewSelfTest() {
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};
+    if(!InitCommonControlsEx(&controls)) return 1;
+    HWND parent=CreateWindowExW(0,L"STATIC",L"WinHust list test",WS_POPUP,0,0,64,64,nullptr,nullptr,g_instance,nullptr);
+    if(!parent) return 2;
+    HWND list=CreateWindowExW(0,WC_LISTVIEWW,L"",WS_CHILD|LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL,0,0,64,64,parent,nullptr,g_instance,nullptr);
+    if(!list) { DestroyWindow(parent); return 3; }
+    const wchar_t* names[]={L"Name",L"Type",L"Size",L"Date modified"};
+    for(int i=0;i<4;i++) {
+        LVCOLUMNW column{}; column.mask=LVCF_TEXT|LVCF_WIDTH;
+        column.pszText=const_cast<wchar_t*>(names[i]); column.cx=100;
+        if(ListView_InsertColumn(list,i,&column)<0) { DestroyWindow(parent); return 4; }
+    }
+    ListView_SetItemCountEx(list,100000,LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+    const bool valid=ListView_GetItemCount(list)==100000 &&
+        (GetWindowLongPtrW(list,GWL_STYLE)&LVS_OWNERDATA)!=0 &&
+        Header_GetItemCount(ListView_GetHeader(list))==4;
+    DestroyWindow(parent);
+    return valid?0:5;
 }
 static int runMfSelfTest() {
     HRESULT startup=MFStartup(MF_VERSION,MFSTARTUP_FULL);
@@ -400,14 +486,15 @@ static void stopSlideshow() {
 }
 static void slideshowTick() {
     if(!g_slideshow || g_imageLoading || g_entries.empty()) return;
-    LRESULT selected=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    LRESULT selected=selectedIndex();
     const int count=(int)g_entries.size();
     const int start=selected<0?-1:(int)selected;
     for(int step=1;step<=count;step++) {
         const int index=(start+step+count)%count;
         const ScanEntry& item=g_entries[(size_t)index];
         if(!item.isDirectory && imageExt(item.path.extension().wstring())) {
-            SendMessageW(g_list,LB_SETCURSEL,index,0);
+            ListView_SetItemState(g_list,index,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+            ListView_EnsureVisible(g_list,index,FALSE);
             showSelection();
             statusText(L"Slideshow | "+item.path.filename().wstring());
             return;
@@ -495,9 +582,13 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         POINT pt{getX(b),getY(b)};
         if(pt.x==-1 && pt.y==-1) GetCursorPos(&pt);
         POINT local=pt; ScreenToClient(w,&local);
-        LRESULT hit=SendMessageW(w,LB_ITEMFROMPOINT,0,MAKELPARAM(local.x,local.y));
-        if(HIWORD(hit)==0) {
-            SendMessageW(w,LB_SETCURSEL,LOWORD(hit),0);
+        LVHITTESTINFO hitInfo{}; hitInfo.pt=local;
+        int hit=ListView_HitTest(w,&hitInfo);
+        if(hit>=0) {
+            if(!(ListView_GetItemState(w,hit,LVIS_SELECTED)&LVIS_SELECTED)) {
+                ListView_SetItemState(w,-1,0,LVIS_SELECTED);
+                ListView_SetItemState(w,hit,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+            }
             showSelection();
         }
         HMENU menu=CreatePopupMenu();
@@ -511,7 +602,7 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     return g_oldListProc?CallWindowProcW(g_oldListProc,w,m,a,b):DefWindowProcW(w,m,a,b);
 }
 static void openSelected() {
-    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    LRESULT index=selectedIndex();
     if(index<0||(size_t)index>=g_entries.size()) return;
     const fs::path path=g_entries[(size_t)index].path;
     std::error_code ec;
@@ -520,7 +611,7 @@ static void openSelected() {
     else ShellExecuteW(g_main,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
 }
 static void recycleSelected() {
-    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    LRESULT index=selectedIndex();
     if(index<0||(size_t)index>=g_entries.size()) return;
     const fs::path path=g_entries[(size_t)index].path;
     std::wstring prompt=L"Move this item to the Recycle Bin?\n\n"+path.filename().wstring();
@@ -533,7 +624,7 @@ static void recycleSelected() {
     else refresh(g_current);
 }
 static void copySelectedPath() {
-    LRESULT index=SendMessageW(g_list,LB_GETCURSEL,0,0);
+    LRESULT index=selectedIndex();
     if(index<0||(size_t)index>=g_entries.size()) return;
     if(!OpenClipboard(g_main)) return;
     EmptyClipboard();
@@ -553,6 +644,10 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_search,width-300,10,290,28,TRUE);
     int bodyTop=88, bodyHeight=max(80,height-126), listWidth=max(220,width*42/100);
     MoveWindow(g_list,10,bodyTop,listWidth,bodyHeight,TRUE);
+    ListView_SetColumnWidth(g_list,0,max(120,listWidth*42/100));
+    ListView_SetColumnWidth(g_list,1,max(70,listWidth*20/100));
+    ListView_SetColumnWidth(g_list,2,max(70,listWidth*15/100));
+    ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
     MoveWindow(g_preview,listWidth+20,bodyTop,max(100,width-listWidth-30),bodyHeight,TRUE);
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
@@ -622,7 +717,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         g_address=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,10,50,700,28,w,controlId(ID_ADDRESS),g_instance,nullptr);
         CreateWindowW(L"BUTTON",L"Go",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,720,50,180,28,w,controlId(ID_GO),g_instance,nullptr);
         g_search=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,720,10,290,28,w,controlId(ID_SEARCH),g_instance,nullptr);
-        g_list=CreateWindowW(L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_HASSTRINGS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
+        g_list=CreateWindowExW(WS_EX_CLIENTEDGE,WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|LVS_REPORT|LVS_OWNERDATA|LVS_SINGLESEL|LVS_SHOWSELALWAYS,10,88,380,450,w,controlId(ID_LIST),g_instance,nullptr);
+        ListView_SetExtendedListViewStyle(g_list,LVS_EX_FULLROWSELECT|LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP|LVS_EX_HEADERDRAGDROP);
+        const wchar_t* columns[]={L"Name",L"Type",L"Size",L"Date modified"};
+        const int widths[]={210,95,90,145};
+        for(int i=0;i<4;i++) {
+            LVCOLUMNW column{}; column.mask=LVCF_TEXT|LVCF_WIDTH|LVCF_SUBITEM;
+            column.pszText=const_cast<wchar_t*>(columns[i]); column.cx=widths[i]; column.iSubItem=i;
+            ListView_InsertColumn(g_list,i,&column);
+        }
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,88,500,450,w,nullptr,g_instance,nullptr);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
@@ -652,12 +755,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         std::unique_ptr<ScanResult> result(reinterpret_cast<ScanResult*>(b));
         if(!result || result->generation!=g_scanGeneration.load()) return 0;
         g_entries=std::move(result->entries);
-        SendMessageW(g_list,LB_RESETCONTENT,0,0);
-        for(const auto& item:g_entries) {
-            std::wstring label=(item.isDirectory?L"[Folder] ":L"")+item.path.filename().wstring();
-            if(!item.isDirectory && item.hasSize) label+=L"   ("+std::to_wstring(item.size/1024)+L" KB)";
-            SendMessageW(g_list,LB_ADDSTRING,0,(LPARAM)label.c_str());
-        }
+        ListView_SetItemCountEx(g_list,(int)g_entries.size(),LVSICF_NOINVALIDATEALL|LVSICF_NOSCROLL);
+        if(!g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
         std::wstring message=std::to_wstring(g_entries.size())+L" items";
         if(result->truncated) message+=L" (first 100,000 shown)";
         if(result->failed) message+=L" | Some entries could not be read";
@@ -666,7 +765,57 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     }
     case WM_TIMER:
         if(a==TIMER_SLIDESHOW) { slideshowTick(); return 0; }
+        if(a==TIMER_SEARCH_DEBOUNCE) { KillTimer(w,TIMER_SEARCH_DEBOUNCE); refresh(g_current); return 0; }
         break;
+    case WM_NOTIFY: {
+        NMHDR* header=reinterpret_cast<NMHDR*>(b);
+        if(header && header->hwndFrom==g_list) {
+            if(header->code==LVN_GETDISPINFOW) {
+                auto* info=reinterpret_cast<NMLVDISPINFOW*>(b);
+                if((info->item.mask&LVIF_TEXT) && info->item.iItem>=0 && (size_t)info->item.iItem<g_entries.size()) {
+                    const ScanEntry& item=g_entries[(size_t)info->item.iItem];
+                    std::wstring value;
+                    switch(info->item.iSubItem) {
+                        case 0: value=item.name; break;
+                        case 1: value=item.type; break;
+                        case 2: value=item.isDirectory?L"":item.sizeText; break;
+                        case 3: value=item.modifiedText; break;
+                        default: break;
+                    }
+                    if(info->item.pszText && info->item.cchTextMax>0)
+                        wcsncpy_s(info->item.pszText,info->item.cchTextMax,value.c_str(),_TRUNCATE);
+                }
+                return 0;
+            }
+            if(header->code==LVN_ITEMCHANGED) {
+                auto* change=reinterpret_cast<NMLISTVIEW*>(b);
+                if((change->uNewState&LVIS_SELECTED) && !(change->uOldState&LVIS_SELECTED)) showSelection();
+                return 0;
+            }
+            if(header->code==NM_DBLCLK) { openSelected(); return 0; }
+            if(header->code==LVN_COLUMNCLICK) {
+                auto* click=reinterpret_cast<NMLISTVIEW*>(b);
+                int column=click->iSubItem;
+                if(column==g_sortColumn) g_sortAscending=!g_sortAscending;
+                else { g_sortColumn=column; g_sortAscending=true; }
+                int oldSelection=selectedIndex();
+                std::wstring selectedPath;
+                if(oldSelection>=0 && (size_t)oldSelection<g_entries.size()) selectedPath=g_entries[(size_t)oldSelection].path.wstring();
+                sortEntries(g_entries,g_sortColumn,g_sortAscending);
+                if(!g_entries.empty()) ListView_RedrawItems(g_list,0,(int)g_entries.size()-1);
+                if(!selectedPath.empty()) {
+                    for(size_t i=0;i<g_entries.size();++i) if(g_entries[i].path.wstring()==selectedPath) {
+                        ListView_SetItemState(g_list,-1,0,LVIS_SELECTED);
+                        ListView_SetItemState(g_list,(int)i,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+                        break;
+                    }
+                }
+                statusText(L"Sorted by "+std::wstring(column==0?L"Name":column==1?L"Type":column==2?L"Size":L"Date modified")+(g_sortAscending?L" ascending":L" descending"));
+                return 0;
+            }
+        }
+        break;
+    }
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
     case WM_COMMAND: {
         int id=LOWORD(a), code=HIWORD(a);
@@ -687,9 +836,13 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==ID_OPEN) openSelected();
         else if(id==ID_DELETE) recycleSelected();
         else if(id==ID_COPY) copySelectedPath();
-        else if(id==ID_SEARCH&&code==EN_CHANGE) { int n=GetWindowTextLengthW(g_search); std::wstring q((size_t)n+1,L'\0'); GetWindowTextW(g_search,q.data(),n+1); q.resize(n); g_searchText=q; refresh(g_current); }
-        else if(id==ID_LIST&&code==LBN_SELCHANGE) showSelection();
-        else if(id==ID_LIST&&code==LBN_DBLCLK) openSelected();
+        else if(id==ID_SEARCH&&code==EN_CHANGE) {
+            int n=GetWindowTextLengthW(g_search);
+            std::wstring q((size_t)n+1,L'\0');
+            GetWindowTextW(g_search,q.data(),n+1); q.resize(n); g_searchText=q;
+            KillTimer(w,TIMER_SEARCH_DEBOUNCE);
+            SetTimer(w,TIMER_SEARCH_DEBOUNCE,180,nullptr);
+        }
         return 0;
     }
     case WM_KEYDOWN:
@@ -707,6 +860,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
     }
     case WM_DESTROY:
+        KillTimer(w,TIMER_SEARCH_DEBOUNCE);
         stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
         if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
@@ -732,6 +886,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
         if(g_comReady) CoUninitialize();
         return result;
     }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--listview-test")==0) { int result=runListViewSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);
@@ -739,6 +894,8 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
         return result;
     }
     if(argv) LocalFree(argv);
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES};
+    if(!InitCommonControlsEx(&controls)) { if(g_comReady) CoUninitialize(); return 9; }
     HRESULT mf=MFStartup(MF_VERSION,MFSTARTUP_FULL);
     g_mfReady=SUCCEEDED(mf);
     WNDCLASSW preview{}; preview.hInstance=h; preview.lpfnWndProc=previewProc;
