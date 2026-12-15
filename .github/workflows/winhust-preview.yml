@@ -58,6 +58,8 @@ jobs:
           if ($tabs.ExitCode -ne 0) { throw "Tab state self-test failed: exit $($tabs.ExitCode)" }
           $navigation = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--navigation-test' -Wait -PassThru
           if ($navigation.ExitCode -ne 0) { throw "Navigation tree self-test failed: exit $($navigation.ExitCode)" }
+          $watch = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--directory-watch-test' -Wait -PassThru
+          if ($watch.ExitCode -ne 0) { throw "Directory change watcher self-test failed: exit $($watch.ExitCode)" }
           $fileOps = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--fileops-test' -Wait -PassThru
           if ($fileOps.ExitCode -ne 0) { throw "File operation self-test failed: exit $($fileOps.ExitCode)" }
           $thumbnail = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList @('--thumbnail-test', $bmpPath) -Wait -PassThru

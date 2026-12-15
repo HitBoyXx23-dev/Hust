@@ -83,6 +83,8 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Deliver batches out of order and verify stale generations are ignored.
 - Remove and update files while a query is active; the visible results and source collection must both remain consistent.
 - Update/remove files through directory change notifications.
+- Creating a file in the active folder triggers a debounced background refresh and the new entry appears without pressing F5.
+- A burst of changes is coalesced; switching folders invalidates stale notifications, and closing the window stops and joins the watcher.
 - Verify duplicate paths are not inserted.
 - Verify thumbnail cache stays within its byte budget.
 - Reject replacement or clearing of pinned thumbnails without releasing handles still used by visible items.

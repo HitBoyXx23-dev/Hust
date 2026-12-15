@@ -54,6 +54,7 @@ The preview currently includes:
 - New folder, rename, Properties, Open With, hidden-item visibility toggle, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
 - Keyboard shortcuts for selection, navigation, file operations, filters, and media controls, including Ctrl+Tab/Shift+Tab and Ctrl+PageUp/PageDown for tab cycling.
 - Known-folder and drive navigation with automatic sidebar selection sync and removable-drive refresh.
+- Automatic active-folder monitoring with debounced refresh when files or folders are created, renamed, or changed.
 - Asynchronous WIC image decoding, EXIF orientation, camera/date metadata, zoom, pan, clockwise/counterclockwise rotation, Left/Right previous/next photo navigation, and slideshow.
 - Media Foundation MFPlay preview with Play/Pause, Stop, seek, volume, mute, selectable 0.5x–2x playback speed, natural-end handling, and optional looping, subject to installed codecs.
 
