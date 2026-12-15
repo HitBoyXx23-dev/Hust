@@ -72,5 +72,8 @@ Assert-Contains $preview 'static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE' '
 Assert-Contains $preview 'ICC_BAR_CLASSES' 'trackbar controls are initialized'
 Assert-Contains $preview 'WM_PLAYER_FAILED' 'asynchronous media failures reach the UI'
 Assert-Contains $preview 'runControlsSelfTest' 'trackbar creation and range behavior are smoke-tested'
+Assert-Contains $preview 'setPlaybackControlsVisible(true)' 'video playback reveals its controls'
+Assert-Contains $preview 'setPlaybackControlsVisible(false)' 'non-video preview hides its controls'
+Assert-Contains $preview 'ShowWindow(g_seek,command)' 'seek control visibility is managed'
 
 Write-Host 'WinHust Hust-source invariant checks passed.'

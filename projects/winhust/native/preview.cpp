@@ -411,6 +411,7 @@ static void updateTabLabel() {
 }
 
 static void setPlaybackControlsEnabled(bool enabled);
+static void setPlaybackControlsVisible(bool visible);
 static void stopPlayer() {
     ++g_playerGeneration;
     if(g_main) KillTimer(g_main,TIMER_PLAYBACK);
@@ -421,6 +422,7 @@ static void stopPlayer() {
     g_videoPlaying=false; g_videoLoaded=false; g_userSeeking=false;
     g_videoDuration=0; g_videoPosition=0;
     setPlaybackControlsEnabled(false);
+    setPlaybackControlsVisible(false);
 }
 static void stopSlideshow();
 static void clearPreview(const std::wstring& text) {
@@ -879,6 +881,13 @@ static void setPlaybackControlsEnabled(bool enabled) {
     if(g_stop) EnableWindow(g_stop,enabled);
     if(g_volume) EnableWindow(g_volume,enabled);
 }
+static void setPlaybackControlsVisible(bool visible) {
+    const int command=visible?SW_SHOW:SW_HIDE;
+    if(g_seek) ShowWindow(g_seek,command);
+    if(g_playPause) ShowWindow(g_playPause,command);
+    if(g_stop) ShowWindow(g_stop,command);
+    if(g_volume) ShowWindow(g_volume,command);
+}
 static std::wstring formatPlaybackTime(MFTIME value) {
     uint64_t seconds=(uint64_t)max((MFTIME)0,value)/10000000ull;
     uint64_t hours=seconds/3600,minutes=(seconds/60)%60,secs=seconds%60;
@@ -969,6 +978,7 @@ static bool playVideo(const fs::path& path) {
     g_previewText=path.filename().wstring();
     g_videoLoaded=false; g_videoPlaying=false;
     setPlaybackControlsEnabled(false);
+    setPlaybackControlsVisible(true);
     hr=g_player->CreateMediaItemFromURL(path.c_str(),FALSE,0,nullptr);
     if(FAILED(hr)) {
         statusText(L"Windows Media Foundation could not open this video. Try another codec.");
@@ -1530,14 +1540,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
         g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|WS_TABSTOP,400,152,500,410,w,nullptr,g_instance,nullptr);
-        g_seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,400,566,260,28,w,controlId(ID_SEEK),g_instance,nullptr);
+        g_seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|TBS_HORZ|TBS_NOTICKS,400,566,260,28,w,controlId(ID_SEEK),g_instance,nullptr);
         SendMessageW(g_seek,TBM_SETRANGE,TRUE,MAKELONG(0,1000));
-        g_playPause=CreateWindowW(L"BUTTON",L"Play",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,665,566,58,28,w,controlId(ID_PLAY_PAUSE),g_instance,nullptr);
-        g_stop=CreateWindowW(L"BUTTON",L"Stop",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,727,566,52,28,w,controlId(ID_STOP),g_instance,nullptr);
-        g_volume=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,785,566,96,28,w,controlId(ID_VOLUME),g_instance,nullptr);
+        g_playPause=CreateWindowW(L"BUTTON",L"Play",WS_CHILD|BS_PUSHBUTTON,665,566,58,28,w,controlId(ID_PLAY_PAUSE),g_instance,nullptr);
+        g_stop=CreateWindowW(L"BUTTON",L"Stop",WS_CHILD|BS_PUSHBUTTON,727,566,52,28,w,controlId(ID_STOP),g_instance,nullptr);
+        g_volume=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|TBS_HORZ|TBS_NOTICKS,785,566,96,28,w,controlId(ID_VOLUME),g_instance,nullptr);
         SendMessageW(g_volume,TBM_SETRANGE,TRUE,MAKELONG(0,100));
         SendMessageW(g_volume,TBM_SETPOS,TRUE,100);
         setPlaybackControlsEnabled(false);
+        setPlaybackControlsVisible(false);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
         fs::path initial=SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))?fs::path(home):fs::path(L"C:\\");
