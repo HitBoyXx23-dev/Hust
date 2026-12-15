@@ -852,7 +852,7 @@ static void rotateImageClockwise() {
     g_pixels=std::move(rotated);
     g_imageWidth=oldH; g_imageHeight=oldW;
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
-    InvalidateRect(g_preview,nullptr,TRUE);
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
     statusText(L"Rotated photo 90 degrees clockwise");
 }
 static void rotateImageCounterclockwise() {
@@ -869,7 +869,7 @@ static void rotateImageCounterclockwise() {
     g_pixels=std::move(rotated);
     g_imageWidth=oldH; g_imageHeight=oldW;
     g_zoom=1.0; g_panX=0.0; g_panY=0.0;
-    InvalidateRect(g_preview,nullptr,TRUE);
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
     statusText(L"Rotated photo 90 degrees counterclockwise");
 }
 static void stopSlideshow() {
