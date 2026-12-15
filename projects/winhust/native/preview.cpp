@@ -48,7 +48,7 @@ static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
 static int getY(LPARAM p) { return (int)(short)HIWORD(p); }
 static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)); }
-static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
+static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311, CMD_MUTE=312;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
@@ -69,6 +69,7 @@ static constexpr float g_videoRates[]={0.5f,0.75f,1.0f,1.25f,1.5f,2.0f};
 static const wchar_t* g_videoRateLabels[]={L"0.5x",L"0.75x",L"1x",L"1.25x",L"1.5x",L"2x"};
 static constexpr int g_videoRateCount=6;
 int g_videoRateIndex=2;
+bool g_videoMuted=false;
 HIMAGELIST g_thumbnailList=nullptr;
 bool g_thumbnailView=false;
 HINSTANCE g_instance=nullptr;
@@ -424,7 +425,7 @@ static void stopPlayer() {
         g_player->Release(); g_player=nullptr;
     }
     g_videoPlaying=false; g_videoLoaded=false; g_userSeeking=false;
-    g_videoDuration=0; g_videoPosition=0; g_videoRateIndex=2;
+    g_videoDuration=0; g_videoPosition=0; g_videoRateIndex=2; g_videoMuted=false;
     if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,2,0);
     setPlaybackControlsEnabled(false);
     setPlaybackControlsVisible(false);
@@ -973,7 +974,20 @@ static void updatePlaybackControls() {
     }
     if(g_playPause) SetWindowTextW(g_playPause,g_videoPlaying?L"Pause":L"Play");
     if(g_speed) SendMessageW(g_speed,CB_SETCURSEL,g_videoRateIndex,0);
-    statusText(g_previewText+L" | "+formatPlaybackTime(g_videoPosition)+L" / "+formatPlaybackTime(g_videoDuration)+L" | "+g_videoRateLabels[g_videoRateIndex]);
+    BOOL muted=FALSE;
+    if(SUCCEEDED(g_player->GetMute(&muted))) g_videoMuted=muted!=FALSE;
+    statusText(g_previewText+L" | "+formatPlaybackTime(g_videoPosition)+L" / "+formatPlaybackTime(g_videoDuration)+L" | "+g_videoRateLabels[g_videoRateIndex]+(g_videoMuted?L" | Muted":L" | Audio on"));
+}
+static void toggleVideoMute() {
+    if(!g_player || !g_videoLoaded) return;
+    const BOOL nextMuted=g_videoMuted?FALSE:TRUE;
+    HRESULT hr=g_player->SetMute(nextMuted);
+    if(SUCCEEDED(hr)) {
+        g_videoMuted=nextMuted!=FALSE;
+        updatePlaybackControls();
+    } else {
+        statusText(L"Could not change the video mute state");
+    }
 }
 static void seekVideoTo(int sliderPosition) {
     if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
@@ -1163,6 +1177,7 @@ static bool handleShortcut(WPARAM key) {
     if(key==VK_RETURN) { openSelected(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
+    if(key=='M') { toggleVideoMute(); return true; }
     if(key=='R' && shift) { rotateImageCounterclockwise(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
     if(key=='+' || key==VK_ADD) { zoomBy(1.25); return true; }
@@ -1587,6 +1602,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(view,MF_STRING,CMD_VIEW_THUMBNAILS,L"Photo thumbnails");
         AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
         AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
+        AppendMenuW(playback,MF_STRING,CMD_MUTE,L"Toggle mute\tM");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)view,L"View");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)playback,L"Playback");
         SetMenu(w,bar);
@@ -1834,6 +1850,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==ID_STOP) stopVideoPlayback();
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
+        else if(id==CMD_MUTE) toggleVideoMute();
         else if(id==CMD_BACK) navigateBack();
         else if(id==CMD_FORWARD) navigateForward();
         else if(id==CMD_NEW_TAB||id==ID_NEW_TAB) createTab();

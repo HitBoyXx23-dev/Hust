@@ -46,6 +46,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Verify play, pause, seek, volume, mute, playback speed, fullscreen, and loop.
 - Playback controls remain hidden for folders, files, and photos, and appear only when a video is opened or loading.
 - Verify playback speed choices update MFPlay and unsupported rates restore the previous selection with a clear message.
+- Verify mute toggles audio without changing the volume slider and the status bar reflects the current mute state.
 - Verify restored position is clamped to the media duration and successful playback updates the playing state.
 - Verify failed native controls do not update the UI state as if the operation succeeded.
 - Verify looping seeks to zero and resumes playback after the end event.
