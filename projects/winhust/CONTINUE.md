@@ -10,8 +10,7 @@ WinHust is a Hust-language remake/extension of WinRust for Windows 10 and 11 x64
 
 - Staged in the Hust repository at `projects/winhust/`.
 - Development branch: `winhust/bootstrap`.
-- Latest source commit: `b0a155e37dce0c92a50d53a7d9a3f8c660d17c1b` (see branch for current HEAD).
-- Hust main branch is unchanged by this project branch.
+- Use the current branch HEAD as the source of truth. The Hust `main` branch is unchanged.
 - WinRust reference: https://github.com/Lemxy/WinRust
 - Hust toolchain: https://github.com/HitBoyXx23-dev/Hust
 
@@ -34,7 +33,7 @@ The Windows conversion workflow completed successfully:
 
 This proves only that the translator emitted files. It does not mean those files compile. Generated source is a review artifact and must not be copied into the product without manual conversion.
 
-Latest audit run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49540789471
+Latest audit run: https://github.com/HitBoyXx23-dev/Hust/actions/runs/49541170243
 
 ## What does not exist yet
 
