@@ -41,6 +41,7 @@ static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_NEW_TAB=108, ID_CLOSE_TAB=109;
 static constexpr int ID_NEW_FOLDER=110, ID_RENAME=111, ID_COPY_TO=112, ID_MOVE_TO=113;
+static constexpr int ID_SEEK=124, ID_PLAY_PAUSE=125, ID_STOP=126, ID_VOLUME=127;
 static constexpr int ID_BREADCRUMB_BASE=600;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
@@ -52,7 +53,7 @@ static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
 static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334;
-static constexpr UINT_PTR TIMER_SLIDESHOW=77;
+static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78;
 static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
@@ -61,6 +62,7 @@ static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr;
+HWND g_seek=nullptr, g_playPause=nullptr, g_stop=nullptr, g_volume=nullptr;
 HIMAGELIST g_thumbnailList=nullptr;
 bool g_thumbnailView=false;
 HINSTANCE g_instance=nullptr;
@@ -99,7 +101,9 @@ std::vector<BYTE> g_pixels;
 UINT g_imageWidth=0, g_imageHeight=0;
 std::wstring g_previewText=L"Select a photo or video to preview";
 IMFPMediaPlayer* g_player=nullptr;
-bool g_comReady=false, g_mfReady=false, g_videoPlaying=false, g_videoLoaded=false;
+bool g_comReady=false, g_mfReady=false, g_videoPlaying=false, g_videoLoaded=false, g_userSeeking=false;
+std::atomic<uint64_t> g_playerGeneration{0};
+MFTIME g_videoDuration=0, g_videoPosition=0;
 double g_zoom=1.0, g_panX=0.0, g_panY=0.0;
 bool g_dragging=false, g_slideshow=false, g_imageLoading=false;
 POINT g_dragPoint{};
@@ -396,9 +400,17 @@ static void updateTabLabel() {
     TabCtrl_SetItem(g_tabsControl,g_activeTab,&item);
 }
 
+static void setPlaybackControlsEnabled(bool enabled);
 static void stopPlayer() {
-    if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
-    g_videoPlaying=false; g_videoLoaded=false;
+    ++g_playerGeneration;
+    if(g_main) KillTimer(g_main,TIMER_PLAYBACK);
+    if(g_player) {
+        g_player->Stop(); g_player->ClearMediaItem(); g_player->Shutdown();
+        g_player->Release(); g_player=nullptr;
+    }
+    g_videoPlaying=false; g_videoLoaded=false; g_userSeeking=false;
+    g_videoDuration=0; g_videoPosition=0;
+    setPlaybackControlsEnabled(false);
 }
 static void stopSlideshow();
 static void clearPreview(const std::wstring& text) {
@@ -638,7 +650,9 @@ static void refresh(fs::path p) {
 }
 class PlayerCallback final : public IMFPMediaPlayerCallback {
     volatile LONG refs=1;
+    uint64_t generation;
 public:
+    explicit PlayerCallback(uint64_t value):generation(value) {}
     STDMETHODIMP QueryInterface(REFIID riid, void** out) override {
         if(!out) return E_POINTER;
         *out=nullptr;
@@ -652,12 +666,12 @@ public:
         ULONG n=(ULONG)InterlockedDecrement(&refs); if(!n) delete this; return n;
     }
     void STDMETHODCALLTYPE OnMediaPlayerEvent(MFP_EVENT_HEADER* event) override {
-        if(!event || FAILED(event->hrEvent) || !g_player) return;
+        if(!event || FAILED(event->hrEvent) || !g_player || generation!=g_playerGeneration.load()) return;
         if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_CREATED) {
             auto* created=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(event);
             if(created->pMediaItem) g_player->SetMediaItem(created->pMediaItem);
         } else if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_SET) {
-            if(SUCCEEDED(g_player->Play())) { g_videoPlaying=true; g_videoLoaded=true; if(g_preview) InvalidateRect(g_preview,nullptr,TRUE); }
+            if(SUCCEEDED(g_player->Play()) && g_main) PostMessageW(g_main,WM_PLAYER_READY,(WPARAM)generation,0);
         }
     }
 };
@@ -698,7 +712,7 @@ static int runWicAsyncSelfTest(const fs::path& path) {
     return (int)msg.wParam;
 }
 static int runListViewSelfTest() {
-    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_LISTVIEW_CLASSES|ICC_TAB_CLASSES|ICC_BAR_CLASSES};
     if(!InitCommonControlsEx(&controls)) return 1;
     HWND parent=CreateWindowExW(0,L"STATIC",L"WinHust list test",WS_POPUP,0,0,64,64,nullptr,nullptr,g_instance,nullptr);
     if(!parent) return 2;
@@ -726,7 +740,7 @@ static int runMfSelfTest() {
     HWND target=CreateWindowExW(0,L"STATIC",L"WinHust MF test",WS_POPUP,
                                 0,0,16,16,nullptr,nullptr,g_instance,nullptr);
     if(!target) { MFShutdown(); return 2; }
-    auto* callback=new(std::nothrow) PlayerCallback();
+    auto* callback=new(std::nothrow) PlayerCallback(g_playerGeneration.load());
     if(!callback) { DestroyWindow(target); MFShutdown(); return 3; }
     IMFPMediaPlayer* player=nullptr;
     HRESULT hr=MFPCreateMediaPlayer(nullptr,FALSE,MFP_OPTION_NONE,callback,target,&player);
@@ -835,15 +849,72 @@ static void toggleSlideshow() {
     if(g_slideshow) { stopSlideshow(); statusText(L"Slideshow stopped"); }
     else startSlideshow();
 }
+static void setPlaybackControlsEnabled(bool enabled) {
+    if(g_seek) EnableWindow(g_seek,enabled);
+    if(g_playPause) EnableWindow(g_playPause,enabled);
+    if(g_stop) EnableWindow(g_stop,enabled);
+    if(g_volume) EnableWindow(g_volume,enabled);
+}
+static std::wstring formatPlaybackTime(MFTIME value) {
+    uint64_t seconds=(uint64_t)max((MFTIME)0,value)/10000000ull;
+    uint64_t hours=seconds/3600,minutes=(seconds/60)%60,secs=seconds%60;
+    wchar_t buffer[48]{};
+    if(hours) swprintf_s(buffer,L"%llu:%02llu:%02llu",hours,minutes,secs);
+    else swprintf_s(buffer,L"%02llu:%02llu",minutes,secs);
+    return buffer;
+}
+static void updatePlaybackControls() {
+    if(!g_player || !g_videoLoaded) return;
+    MFTIME duration=0,position=0;
+    if(SUCCEEDED(g_player->GetDuration(&duration)) && duration>0) g_videoDuration=duration;
+    if(SUCCEEDED(g_player->GetPosition(&position))) g_videoPosition=position;
+    if(g_seek && g_videoDuration>0 && !g_userSeeking) {
+        int slider=(int)max((MFTIME)0,min((MFTIME)1000,(g_videoPosition*1000)/g_videoDuration));
+        SendMessageW(g_seek,TBM_SETPOS,TRUE,slider);
+    }
+    if(g_volume) {
+        float volume=1.0f;
+        if(SUCCEEDED(g_player->GetVolume(&volume)))
+            SendMessageW(g_volume,TBM_SETPOS,TRUE,(LPARAM)(int)(max(0.0f,min(1.0f,volume))*100.0f));
+    }
+    if(g_playPause) SetWindowTextW(g_playPause,g_videoPlaying?L"Pause":L"Play");
+    statusText(g_previewText+L" | "+formatPlaybackTime(g_videoPosition)+L" / "+formatPlaybackTime(g_videoDuration));
+}
+static void seekVideoTo(int sliderPosition) {
+    if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
+    sliderPosition=max(0,min(1000,sliderPosition));
+    MFTIME target=(g_videoDuration*sliderPosition)/1000;
+    PROPVARIANT position; PropVariantInit(&position);
+    position.vt=VT_I8; position.hVal.QuadPart=target;
+    HRESULT hr=g_player->SetPosition(&GUID_NULL,&position);
+    PropVariantClear(&position);
+    if(SUCCEEDED(hr)) g_videoPosition=target;
+}
+static void seekVideoRelative(int seconds) {
+    if(!g_player || !g_videoLoaded || g_videoDuration<=0) return;
+    MFTIME position=0;
+    if(FAILED(g_player->GetPosition(&position))) position=g_videoPosition;
+    const MFTIME target=max((MFTIME)0,min(g_videoDuration,position+(MFTIME)seconds*10000000));
+    int slider=(int)((target*1000)/g_videoDuration);
+    seekVideoTo(slider);
+}
+static void adjustVideoVolume(int delta) {
+    if(!g_player || !g_videoLoaded) return;
+    float volume=1.0f;
+    if(FAILED(g_player->GetVolume(&volume))) return;
+    volume=max(0.0f,min(1.0f,volume+(float)delta/100.0f));
+    if(SUCCEEDED(g_player->SetVolume(volume)) && g_volume)
+        SendMessageW(g_volume,TBM_SETPOS,TRUE,(LPARAM)(int)(volume*100.0f));
+}
 static void toggleVideoPlayback() {
-    if(!g_player) { statusText(L"Open a video first"); return; }
+    if(!g_player || !g_videoLoaded) { statusText(L"Video is still loading or no video is open"); return; }
     HRESULT hr=g_videoPlaying?g_player->Pause():g_player->Play();
-    if(SUCCEEDED(hr)) g_videoPlaying=!g_videoPlaying;
+    if(SUCCEEDED(hr)) { g_videoPlaying=!g_videoPlaying; updatePlaybackControls(); }
     else statusText(L"Playback command failed");
 }
 static void stopVideoPlayback() {
-    if(!g_player) return;
-    if(SUCCEEDED(g_player->Stop())) g_videoPlaying=false;
+    if(!g_player || !g_videoLoaded) return;
+    if(SUCCEEDED(g_player->Stop())) { g_videoPlaying=false; updatePlaybackControls(); }
 }
 static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
@@ -865,6 +936,8 @@ static bool playVideo(const fs::path& path) {
         return false;
     }
     g_previewText=path.filename().wstring();
+    g_videoLoaded=false; g_videoPlaying=false;
+    setPlaybackControlsEnabled(false);
     statusText(L"Opening video with Windows Media Foundation...");
     InvalidateRect(g_preview,nullptr,TRUE);
     return true;
@@ -1294,11 +1367,25 @@ static void layout(HWND w,int width,int height) {
         ListView_SetColumnWidth(g_list,2,max(70,listWidth*15/100));
         ListView_SetColumnWidth(g_list,3,max(100,listWidth*23/100));
     }
-    MoveWindow(g_preview,listWidth+20,bodyTop,max(100,width-listWidth-30),bodyHeight,TRUE);
+    const int rightX=listWidth+20,rightWidth=max(100,width-listWidth-30);
+    const int previewHeight=max(60,bodyHeight-36);
+    const int controlsY=bodyTop+previewHeight+4;
+    MoveWindow(g_preview,rightX,bodyTop,rightWidth,previewHeight,TRUE);
+    const int seekWidth=max(40,rightWidth-225);
+    MoveWindow(g_seek,rightX,controlsY,seekWidth,28,TRUE);
+    MoveWindow(g_playPause,rightX+seekWidth+5,controlsY,58,28,TRUE);
+    MoveWindow(g_stop,rightX+seekWidth+67,controlsY,52,28,TRUE);
+    MoveWindow(g_volume,rightX+seekWidth+123,controlsY,96,28,TRUE);
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
-    if(m==WM_KEYDOWN && handleShortcut(a)) return 0;
+    if(m==WM_KEYDOWN) {
+        if(a==VK_LEFT) { seekVideoRelative(-5); return 0; }
+        if(a==VK_RIGHT) { seekVideoRelative(5); return 0; }
+        if(a==VK_UP) { adjustVideoVolume(5); return 0; }
+        if(a==VK_DOWN) { adjustVideoVolume(-5); return 0; }
+        if(handleShortcut(a)) return 0;
+    }
     if(m==WM_MOUSEWHEEL && !g_pixels.empty()) {
         POINT pt{getX(b),getY(b)}; ScreenToClient(w,&pt);
         double factor=GET_WHEEL_DELTA_WPARAM(a)>0?1.2:1.0/1.2;
@@ -1396,7 +1483,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
             ListView_InsertColumn(g_list,i,&column);
         }
         g_oldListProc=reinterpret_cast<WNDPROC>(SetWindowLongPtrW(g_list,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(listProc)));
-        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,152,500,450,w,nullptr,g_instance,nullptr);
+        g_preview=CreateWindowW(L"WinHustPreviewPane",L"",WS_CHILD|WS_VISIBLE|WS_BORDER,400,152,500,410,w,nullptr,g_instance,nullptr);
+        g_seek=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,400,566,260,28,w,controlId(ID_SEEK),g_instance,nullptr);
+        SendMessageW(g_seek,TBM_SETRANGE,TRUE,MAKELONG(0,1000));
+        g_playPause=CreateWindowW(L"BUTTON",L"Play",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,665,566,58,28,w,controlId(ID_PLAY_PAUSE),g_instance,nullptr);
+        g_stop=CreateWindowW(L"BUTTON",L"Stop",WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,727,566,52,28,w,controlId(ID_STOP),g_instance,nullptr);
+        g_volume=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_VISIBLE|TBS_HORZ|TBS_NOTICKS,785,566,96,28,w,controlId(ID_VOLUME),g_instance,nullptr);
+        SendMessageW(g_volume,TBM_SETRANGE,TRUE,MAKELONG(0,100));
+        SendMessageW(g_volume,TBM_SETPOS,TRUE,100);
+        setPlaybackControlsEnabled(false);
         g_status=CreateWindowW(L"STATIC",L"Ready",WS_CHILD|WS_VISIBLE,10,590,900,22,w,nullptr,g_instance,nullptr);
         wchar_t home[MAX_PATH];
         fs::path initial=SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,home))?fs::path(home):fs::path(L"C:\\");
@@ -1438,9 +1533,18 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         return 0;
     }
     case WM_TIMER:
+        if(a==TIMER_PLAYBACK) { updatePlaybackControls(); return 0; }
         if(a==TIMER_SLIDESHOW) { slideshowTick(); return 0; }
         if(a==TIMER_SEARCH_DEBOUNCE) { KillTimer(w,TIMER_SEARCH_DEBOUNCE); refresh(g_current); return 0; }
         break;
+    case WM_PLAYER_READY:
+        if((uint64_t)a!=g_playerGeneration.load() || !g_player) return 0;
+        g_videoPlaying=true; g_videoLoaded=true;
+        setPlaybackControlsEnabled(true);
+        SetTimer(w,TIMER_PLAYBACK,250,nullptr);
+        updatePlaybackControls();
+        InvalidateRect(g_preview,nullptr,TRUE);
+        return 0;
     case WM_THUMBNAIL_COMPLETE: {
         std::unique_ptr<ThumbnailResult> result(reinterpret_cast<ThumbnailResult*>(b));
         if(!result) return 0;
@@ -1543,6 +1647,20 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         break;
     }
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
+    case WM_HSCROLL:
+        if((HWND)b==g_seek) {
+            if(a==TB_THUMBTRACK) g_userSeeking=true;
+            if(a==TB_THUMBTRACK||a==TB_THUMBPOSITION||a==TB_ENDTRACK||a==TB_LINEUP||a==TB_LINEDOWN||a==TB_PAGEUP||a==TB_PAGEDOWN)
+                seekVideoTo((int)SendMessageW(g_seek,TBM_GETPOS,0,0));
+            if(a==TB_ENDTRACK) g_userSeeking=false;
+            return 0;
+        }
+        if((HWND)b==g_volume && g_player && g_videoLoaded) {
+            const int volume=(int)SendMessageW(g_volume,TBM_GETPOS,0,0);
+            g_player->SetVolume((float)volume/100.0f);
+            return 0;
+        }
+        break;
     case WM_COMMAND: {
         int id=LOWORD(a), code=HIWORD(a);
         if(id==CMD_ZOOM_IN) zoomBy(1.25);
@@ -1553,6 +1671,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_SLIDESHOW) toggleSlideshow();
         else if(id==CMD_VIEW_DETAILS) setThumbnailView(false);
         else if(id==CMD_VIEW_THUMBNAILS) setThumbnailView(true);
+        else if(id==ID_PLAY_PAUSE) toggleVideoPlayback();
+        else if(id==ID_STOP) stopVideoPlayback();
         else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
         else if(id==CMD_STOP) stopVideoPlayback();
         else if(id==CMD_BACK) navigateBack();
@@ -1596,7 +1716,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         KillTimer(w,TIMER_SEARCH_DEBOUNCE);
         stopSlideshow();
         ++g_scanGeneration; ++g_imageGeneration;
-        if(g_player) { g_player->Stop(); g_player->Shutdown(); g_player->Release(); g_player=nullptr; }
+        stopPlayer();
         if(g_thumbnailList) { ImageList_Destroy(g_thumbnailList); g_thumbnailList=nullptr; }
         g_thumbnailCache.clear(); g_thumbnailPending.clear(); g_thumbnailFailed.clear();
         PostQuitMessage(0); return 0;
