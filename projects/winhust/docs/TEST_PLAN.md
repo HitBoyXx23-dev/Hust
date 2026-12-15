@@ -8,6 +8,9 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Double-clicking a directory navigates inside WinHust rather than launching a second Explorer window.
 - Navigate back, forward, parent, and direct path entry.
 - Open multiple tabs and restore the selected tab after closing another.
+- Verify each tab retains its own location, filter, sort, layout, selection, and Back/Forward history.
+- Verify closing the active, earlier, and final tab selects a valid remaining tab or rejects closing the final tab.
+- Verify new navigation clears only the active tab's Forward history.
 - Sort by name, type, size, and modified date in both directions.
 - Filter a large directory without blocking input.
 - Select one item and multiple items; selection must survive harmless view refreshes.

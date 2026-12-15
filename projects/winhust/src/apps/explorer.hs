@@ -2,20 +2,138 @@ module winhust.apps.explorer
 
 use winhust.core.model
 
+fn new_state(location: string) -> ExplorerState
+    return ExplorerState(
+        location = location,
+        entries = list<FileEntry>(),
+        selected_index = none,
+        selected_paths = list<string>(),
+        filter_text = "",
+        sort_mode = SortMode.Name,
+        ascending = true,
+        layout = ExplorerLayout.Details,
+        back_history = list<string>(),
+        forward_history = list<string>()
+    )
+end
+
+fn new_workspace(location: string) -> result<ExplorerWorkspace, string>
+    canonical = native.winhust.path.canonicalize(location)?
+    if not native.winhust.fs.is_directory(canonical)?
+        return error("The starting location is not a folder")
+    end
+
+    state = new_state(canonical)
+    refresh(state)?
+    tabs = list<ExplorerTab>()
+    tabs.push(ExplorerTab(id = 1, state = state))
+    return ok(ExplorerWorkspace(
+        tabs = tabs,
+        active_index = 0,
+        next_tab_id = 2
+    ))
+end
+
+fn new_tab(workspace: mut ref ExplorerWorkspace, location: string) -> result<void, string>
+    if workspace.tabs.length == 0
+        return error("Create a workspace before opening a tab")
+    end
+    canonical = native.winhust.path.canonicalize(location)?
+    if not native.winhust.fs.is_directory(canonical)?
+        return error("The selected path is not a folder")
+    end
+
+    state = new_state(canonical)
+    refresh(state)?
+    workspace.tabs.push(ExplorerTab(
+        id = workspace.next_tab_id,
+        state = state
+    ))
+    workspace.next_tab_id = workspace.next_tab_id + 1
+    workspace.active_index = workspace.tabs.length - 1
+    return ok()
+end
+
+fn switch_tab(workspace: mut ref ExplorerWorkspace, index: int) -> result<void, string>
+    if index < 0 or index >= workspace.tabs.length
+        return error("The selected tab does not exist")
+    end
+    workspace.active_index = index
+    return ok()
+end
+
+fn close_tab(workspace: mut ref ExplorerWorkspace, index: int) -> result<void, string>
+    if index < 0 or index >= workspace.tabs.length
+        return error("The selected tab does not exist")
+    end
+    if workspace.tabs.length <= 1
+        return error("WinHust must keep at least one tab open")
+    end
+
+    workspace.tabs = native.winhust.collections.remove_at(workspace.tabs, index)
+    if index < workspace.active_index
+        workspace.active_index = workspace.active_index - 1
+    else if workspace.active_index >= workspace.tabs.length
+        workspace.active_index = workspace.tabs.length - 1
+    end
+    return ok()
+end
+
 fn refresh(state: mut ref ExplorerState) -> result<void, string>
-    state.entries = native.winhust.fs.enumerate_directory(state.location)?
-    native.winhust.fs.sort_entries(state.entries, state.sort_mode, state.ascending)
+    if state.filter_text == ""
+        state.entries = native.winhust.fs.enumerate_directory(state.location)?
+        native.winhust.fs.sort_entries(state.entries, state.sort_mode, state.ascending)
+    else
+        state.entries = native.winhust.fs.filter_entries(
+            state.location,
+            state.filter_text,
+            state.sort_mode,
+            state.ascending
+        )?
+    end
     state.selected_index = none
     state.selected_paths = list<string>()
     return ok()
 end
 
 fn navigate(state: mut ref ExplorerState, path: string) -> result<void, string>
-    if not native.winhust.fs.is_directory(path)?
+    canonical = native.winhust.path.canonicalize(path)?
+    if not native.winhust.fs.is_directory(canonical)?
         return error("The selected path is not a folder")
     end
+    if canonical == state.location
+        return refresh(state)
+    end
 
-    state.location = native.winhust.path.canonicalize(path)?
+    state.back_history.push(state.location)
+    state.forward_history = list<string>()
+    state.location = canonical
+    return refresh(state)
+end
+
+fn go_back(state: mut ref ExplorerState) -> result<void, string>
+    if state.back_history.length == 0
+        return ok()
+    end
+
+    last = state.back_history.length - 1
+    target = state.back_history[last]
+    state.back_history = native.winhust.collections.remove_at(state.back_history, last)
+    state.forward_history.push(state.location)
+    state.location = target
+    return refresh(state)
+end
+
+fn go_forward(state: mut ref ExplorerState) -> result<void, string>
+    if state.forward_history.length == 0
+        return ok()
+    end
+
+    last = state.forward_history.length - 1
+    target = state.forward_history[last]
+    state.forward_history = native.winhust.collections.remove_at(state.forward_history, last)
+    state.back_history.push(state.location)
+    state.location = target
     return refresh(state)
 end
 

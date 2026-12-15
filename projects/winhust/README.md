@@ -35,7 +35,7 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 - `src/main.hs`: application entry point.
 - `src/core/model.hs`: shared application, file, and media models.
 - `src/core/thumbnail_cache.hs`: bounded thumbnail cache with visible-item pinning.
-- `src/apps/`: Explorer, media library, Photos, and Videos application logic.
+- `src/apps/`: Explorer workspace/tabs, media library, Photos, and Videos application logic.
 - `docs/NATIVE_CONTRACT.md`: native Windows/media services required by the app.
 - `docs/PORTING_PLAN.md`: feature mapping and port order.
 - `docs/TEST_PLAN.md`: P0 acceptance tests.

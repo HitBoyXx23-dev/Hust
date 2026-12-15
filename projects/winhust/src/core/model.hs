@@ -38,6 +38,19 @@ struct ExplorerState
     sort_mode: SortMode
     ascending: bool
     layout: ExplorerLayout
+    back_history: list<string>
+    forward_history: list<string>
+end
+
+struct ExplorerTab
+    id: u64
+    state: ExplorerState
+end
+
+struct ExplorerWorkspace
+    tabs: list<ExplorerTab>
+    active_index: int
+    next_tab_id: u64
 end
 
 struct MediaItem

@@ -18,6 +18,7 @@ $cache = 'projects/winhust/src/core/thumbnail_cache.hs'
 $photos = 'projects/winhust/src/apps/photos.hs'
 $videos = 'projects/winhust/src/apps/videos.hs'
 $explorer = 'projects/winhust/src/apps/explorer.hs'
+$model = 'projects/winhust/src/core/model.hs'
 $preview = 'projects/winhust/native/preview.cpp'
 
 Assert-Contains $model 'all_items: list<MediaItem>' 'media library retains an unfiltered source collection'
@@ -46,6 +47,15 @@ Assert-Contains $videos 'state.volume = next_volume' 'volume state updates only 
 Assert-Contains $videos 'state.subtitle_track = track' 'subtitle selection is committed after native success'
 
 Assert-Contains $explorer 'return navigate(state, entry.path)' 'opening a folder navigates within WinHust'
+Assert-Contains $model 'struct ExplorerWorkspace' 'Explorer has a multi-tab workspace model'
+Assert-Contains $model 'back_history: list<string>' 'each tab owns its back history'
+Assert-Contains $explorer 'fn new_tab(workspace: mut ref ExplorerWorkspace' 'new tabs receive independent Explorer state'
+Assert-Contains $explorer 'fn close_tab(workspace: mut ref ExplorerWorkspace' 'tabs can be closed with a last-tab guard'
+Assert-Contains $explorer 'fn switch_tab(workspace: mut ref ExplorerWorkspace' 'tab switching validates the selected index'
+Assert-Contains $explorer 'fn go_back(state: mut ref ExplorerState)' 'Explorer supports per-tab back navigation'
+Assert-Contains $explorer 'fn go_forward(state: mut ref ExplorerState)' 'Explorer supports per-tab forward navigation'
+Assert-Contains $explorer 'state.forward_history = list<string>()' 'new navigation clears forward history'
+Assert-Contains $explorer 'native.winhust.fs.filter_entries(' 'refresh preserves the active filename filter'
 Assert-NotContains $explorer 'return native.winhust.shell.open_folder(entry.path)' 'folder activation must not launch a separate Explorer window'
 
 Assert-Contains $preview 'TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79' 'playback and search timers have distinct IDs'

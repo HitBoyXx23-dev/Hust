@@ -8,7 +8,7 @@ The playback and search debounce timers now use distinct IDs, with a compile-tim
 
 ## Latest source correctness pass
 
-The Hust application modules now retain an unfiltered media-library collection so changing search queries does not discard scan results. Scan batches deduplicate against that source collection, and file updates/removals update it before the visible query is reapplied. Thumbnail cache replacement and clearing now protect pinned image handles, and budget checks avoid unsigned addition overflow. Photos invalidate late decode callbacks and release stale image handles when navigating, failing, or emptying the gallery. Video state is committed only after native controls succeed, restored positions are clamped, media-ready updates the playing state, and looping restarts playback. Media-library selection is cleared when hidden by a query or invalidated by a rescan. Photo slideshows stop when fewer than two images remain. Explorer folder activation now navigates within the app.
+The Hust application modules now retain an unfiltered media-library collection so changing search queries does not discard scan results. Scan batches deduplicate against that source collection, and file updates/removals update it before the visible query is reapplied. Thumbnail cache replacement and clearing now protect pinned image handles, and budget checks avoid unsigned addition overflow. Photos invalidate late decode callbacks and release stale image handles when navigating, failing, or emptying the gallery. Video state is committed only after native controls succeed, restored positions are clamped, media-ready updates the playing state, and looping restarts playback. Media-library selection is cleared when hidden by a query or invalidated by a rescan. Photo slideshows stop when fewer than two images remain. Explorer folder activation now navigates within the app. The Hust Explorer model now has an explicit workspace/tab structure, per-tab navigation histories, validated tab creation/switch/close operations, and refresh preserves the active filename filter.
 
 A PowerShell static source-invariant check runs in CI. It is a regression guard only, not a Hust compiler/type-check; the native preview remains C++ until the Hust compiler and Windows FFI can build the application.
 
@@ -54,9 +54,9 @@ This is a temporary C++ Win32 implementation, not yet compiled from Hust. The Hu
 ## Next steps
 
 1. Test thumbnail gallery scrolling and video playback on a real Windows desktop.
-2. Implement and test the native platform adapters declared in NATIVE_CONTRACT.md.
-3. Add a real Hust compiler/type-check step for these source modules when the toolchain supports the required language subset.
-4. Validate cut/copy/paste behavior with other Windows applications and improve operation cancellation/status.
+2. Connect the Hust workspace/tab model to the native window host and add executable state tests.
+3. Implement and test the native platform adapters declared in NATIVE_CONTRACT.md.
+4. Add a real Hust compiler/type-check step for these source modules when the toolchain supports the required language subset.
 
 ## Safety
 
