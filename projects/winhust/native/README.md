@@ -14,7 +14,7 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 - Open unsupported files using the Windows default application.
 - Move selected files/folders to the Recycle Bin after confirmation.
 - Copy the selected full path to the clipboard.
-- Right-click list items for Open, Copy path, and Recycle Bin actions.
+- Right-click list items for Open, Rename, Properties, Copy path, and Recycle Bin actions. Alt+Enter opens the selected item's Properties; with no selection it opens the current folder.
 - Dark basic interface; normal Windows shell is not modified.
 
 ## Build and download

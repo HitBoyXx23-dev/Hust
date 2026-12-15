@@ -51,7 +51,7 @@ The preview currently includes:
 - Clickable breadcrumbs, Back/Forward/Up navigation, and a virtualized Details view.
 - Optional Photos thumbnail gallery backed by Windows Shell thumbnails and a bounded cache.
 - Debounced filename search, Photos/Videos filters, multi-select, and column sorting.
-- New folder, rename, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
+- New folder, rename, Properties, Recycle Bin deletion, copy/move to folder, and native file Cut/Copy/Paste.
 - Keyboard shortcuts for selection, navigation, file operations, filters, and media controls.
 - Asynchronous WIC image decoding, EXIF orientation, camera/date metadata, zoom, pan, clockwise/counterclockwise rotation, Left/Right previous/next photo navigation, and slideshow.
 - Media Foundation MFPlay preview with Play/Pause, Stop, seek, volume, mute, selectable 0.5x–2x playback speed, natural-end handling, and optional looping, subject to installed codecs.

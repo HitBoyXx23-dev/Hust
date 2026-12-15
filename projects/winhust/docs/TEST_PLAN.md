@@ -21,6 +21,7 @@ A P0 feature is not complete because a window opens. It must pass the behavior, 
 - Select one item and multiple items; selection must survive harmless view refreshes.
 - If a selection becomes stale after a scan or filter update, open/rename/recycle actions must return a controlled error rather than indexing outside the item list.
 - Copy, move, rename, create folder, and cancel an in-progress file operation.
+- Properties opens the selected file/folder properties; with no selection it opens the current folder, and multi-selection gives clear guidance rather than opening the wrong item.
 - Resolve name collisions without silently overwriting data.
 - Delete to the Recycle Bin and restore the item.
 - Handle access denied, sharing violations, missing drives, removable media removal, and disk full.

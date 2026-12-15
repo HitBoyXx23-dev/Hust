@@ -53,7 +53,7 @@ static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHO
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
 static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327, CMD_COPY_TO=328, CMD_MOVE_TO=329;
 static constexpr int CMD_CUT=330, CMD_COPY_FILES=331, CMD_PASTE=332;
-static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335;
+static constexpr int CMD_VIEW_DETAILS=333, CMD_VIEW_THUMBNAILS=334, CMD_ROTATE_CCW=335, CMD_PROPERTIES=336;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77, TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79;
 static_assert(TIMER_PLAYBACK!=TIMER_SEARCH_DEBOUNCE, "Playback and search timers must use distinct IDs");
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -1194,6 +1194,7 @@ static void openSelected();
 static void recycleSelected();
 static void createNewFolder();
 static void renameSelected();
+static void showProperties();
 static void copySelectedFiles(bool cut);
 static void pasteFiles();
 static bool handleShortcut(WPARAM key) {
@@ -1219,6 +1220,7 @@ static bool handleShortcut(WPARAM key) {
     if(key==VK_LEFT && alt) { navigateBack(); return true; }
     if(key==VK_RIGHT && alt) { navigateForward(); return true; }
     if(key==VK_DELETE) { recycleSelected(); return true; }
+    if(key==VK_RETURN && alt) { showProperties(); return true; }
     if(key==VK_RETURN) { openSelected(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
@@ -1258,6 +1260,8 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(menu,MF_STRING,CMD_MOVE_TO,L"Move to...");
         AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,ID_COPY,L"Copy path");
+        AppendMenuW(menu,MF_STRING,CMD_PROPERTIES,L"Properties\tAlt+Enter");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,ID_DELETE,L"Move to Recycle Bin");
         TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_LEFTALIGN,pt.x,pt.y,0,g_main,nullptr);
         DestroyMenu(menu);
@@ -1273,6 +1277,42 @@ static void openSelected() {
     if(fs::is_directory(path,ec)) navigateTo(path);
     else if(videoExt(path.extension().wstring())) playVideo(path);
     else ShellExecuteW(g_main,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+}
+static bool resolvePropertiesTarget(const std::vector<fs::path>& paths,const fs::path& current,
+                                    fs::path& target,std::wstring& error) {
+    if(paths.size()>1) {
+        error=L"Select one item to view its properties";
+        return false;
+    }
+    target=paths.empty()?current:paths.front();
+    if(target.empty()) {
+        error=L"There is no folder to show properties for";
+        return false;
+    }
+    error.clear();
+    return true;
+}
+static void showProperties() {
+    fs::path target;
+    std::wstring error;
+    if(!resolvePropertiesTarget(selectedPaths(),g_current,target,error)) {
+        statusText(error);
+        return;
+    }
+
+    SHELLEXECUTEINFOW execute{};
+    execute.cbSize=sizeof(execute);
+    execute.fMask=SEE_MASK_INVOKEIDLIST|SEE_MASK_FLAG_NO_UI;
+    execute.hwnd=g_main;
+    execute.lpVerb=L"properties";
+    execute.lpFile=target.c_str();
+    execute.nShow=SW_SHOWNORMAL;
+    if(!ShellExecuteExW(&execute)) {
+        const DWORD code=GetLastError();
+        statusText(L"Could not open properties (Windows error "+std::to_wstring(code)+L")");
+        return;
+    }
+    statusText(L"Opened properties for "+target.wstring());
 }
 static void recycleSelected() {
     const auto paths=selectedPaths();
@@ -1628,6 +1668,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         AppendMenuW(file,MF_STRING,CMD_RENAME,L"Rename\tF2");
         AppendMenuW(file,MF_STRING,CMD_COPY_TO,L"Copy to...");
         AppendMenuW(file,MF_STRING,CMD_MOVE_TO,L"Move to...");
+        AppendMenuW(file,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(file,MF_STRING,CMD_PROPERTIES,L"Properties\tAlt+Enter");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)file,L"File");
         AppendMenuW(edit,MF_STRING,CMD_CUT,L"Cut\tCtrl+X");
         AppendMenuW(edit,MF_STRING,CMD_COPY_FILES,L"Copy files\tCtrl+C");
@@ -1924,6 +1966,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_RENAME||id==ID_RENAME) renameSelected();
         else if(id==CMD_COPY_TO||id==ID_COPY_TO) copyMoveSelected(false);
         else if(id==CMD_MOVE_TO||id==ID_MOVE_TO) copyMoveSelected(true);
+        else if(id==CMD_PROPERTIES) showProperties();
         else if(id==CMD_CUT) copySelectedFiles(true);
         else if(id==CMD_COPY_FILES) copySelectedFiles(false);
         else if(id==CMD_PASTE) pasteFiles();
@@ -2071,6 +2114,20 @@ static int runFileOpsSelfTest() {
     const UINT dropped=DragQueryFileW(reinterpret_cast<HDROP>(block),0xFFFFFFFF,nullptr,0);
     GlobalFree(block);
     if(dropped!=2) { fs::remove_all(folder); return 10; }
+    fs::path propertiesTarget;
+    std::wstring propertiesError;
+    if(!resolvePropertiesTarget({},folder,propertiesTarget,propertiesError) ||
+       propertiesTarget!=folder || !propertiesError.empty()) {
+        fs::remove_all(folder); return 11;
+    }
+    if(!resolvePropertiesTarget({renamed},folder,propertiesTarget,propertiesError) ||
+       propertiesTarget!=renamed || !propertiesError.empty()) {
+        fs::remove_all(folder); return 12;
+    }
+    if(resolvePropertiesTarget({renamed,created},folder,propertiesTarget,propertiesError) ||
+       propertiesError.empty()) {
+        fs::remove_all(folder); return 13;
+    }
     fs::remove_all(folder);
     return 0;
 }

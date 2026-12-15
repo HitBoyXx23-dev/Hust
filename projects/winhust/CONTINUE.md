@@ -43,7 +43,7 @@ It currently includes:
 - Asynchronous WIC image decoding with stale-result cancellation and EXIF orientation transforms.
 - Photo fit/actual-size, wheel zoom, drag-to-pan, clockwise and counterclockwise rotation, Left/Right previous/next image navigation, slideshow, and EXIF camera/date metadata in the status bar.
 - Media Foundation MFPlay video playback in the preview pane with seek, volume, Play/Pause, Stop, selectable playback speed, mute toggle, optional loop playback, and arrow-key controls, subject to installed codecs.
-- Context menu for Open, Rename, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin.
+- Context menu for Open, Rename, Properties, New folder, Copy to, Move to, Cut, Copy files, Paste, Copy path, and Recycle Bin. Alt+Enter opens Properties for one selected item or the current folder.
 
 The ListView uses LVS_OWNERDATA, so it requests visible row text on demand instead of inserting up to 100,000 individual listbox strings. Search waits 180 ms after typing before starting a new scan. Folder enumeration and image decoding run off the UI thread. Directory results are capped at 100,000 and decoded images at 512 MiB. The thumbnail cache is capped at 256 images and evicts least-recently-used entries.
 
