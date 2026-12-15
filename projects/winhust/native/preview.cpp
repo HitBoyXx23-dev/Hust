@@ -35,6 +35,7 @@ namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_NEW_TAB=108, ID_CLOSE_TAB=109;
+static constexpr int ID_NEW_FOLDER=110, ID_RENAME=111;
 static constexpr int ID_BREADCRUMB_BASE=600;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
 static int getX(LPARAM p) { return (int)(short)LOWORD(p); }
@@ -43,6 +44,7 @@ static HMENU controlId(int id) { return reinterpret_cast<HMENU>(static_cast<INT_
 static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr int CMD_BACK=320, CMD_FORWARD=321, CMD_NAV_UP=322, CMD_SLIDESHOW=323;
 static constexpr int CMD_NEW_TAB=324, CMD_CLOSE_TAB=325;
+static constexpr int CMD_NEW_FOLDER=326, CMD_RENAME=327;
 static constexpr UINT_PTR TIMER_SLIDESHOW=77;
 static constexpr UINT_PTR TIMER_SEARCH_DEBOUNCE=78;
 static constexpr int SORT_NAME=0, SORT_TYPE=1, SORT_SIZE=2, SORT_MODIFIED=3;
@@ -71,7 +73,7 @@ std::vector<fs::path> g_breadcrumbPaths;
 std::vector<std::wstring> g_breadcrumbLabels;
 fs::path g_breadcrumbFor;
 int g_activeTab=0;
-bool g_restoringTab=false;
+bool g_restoringTab=false, g_promptClassReady=false;
 std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
 WNDPROC g_oldListProc=nullptr;
@@ -726,9 +728,13 @@ static void closeTab() {
 }
 static void openSelected();
 static void recycleSelected();
+static void createNewFolder();
+static void renameSelected();
 static bool handleShortcut(WPARAM key) {
     if(key=='T' && (GetKeyState(VK_CONTROL)&0x8000)) { createTab(); return true; }
     if(key=='W' && (GetKeyState(VK_CONTROL)&0x8000)) { closeTab(); return true; }
+    if(key==VK_F2) { renameSelected(); return true; }
+    if(key=='N' && (GetKeyState(VK_CONTROL)&0x8000) && (GetKeyState(VK_SHIFT)&0x8000)) { createNewFolder(); return true; }
     if(key==VK_SPACE) { toggleVideoPlayback(); return true; }
     if(key==VK_ESCAPE) { stopVideoPlayback(); return true; }
     if(key=='R') { rotateImageClockwise(); return true; }
@@ -765,6 +771,9 @@ static LRESULT CALLBACK listProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         }
         HMENU menu=CreatePopupMenu();
         AppendMenuW(menu,MF_STRING,ID_OPEN,L"Open");
+        AppendMenuW(menu,MF_STRING,CMD_RENAME,L"Rename\tF2");
+        AppendMenuW(menu,MF_STRING,CMD_NEW_FOLDER,L"New folder");
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
         AppendMenuW(menu,MF_STRING,ID_COPY,L"Copy path");
         AppendMenuW(menu,MF_STRING,ID_DELETE,L"Move to Recycle Bin");
         TrackPopupMenu(menu,TPM_RIGHTBUTTON|TPM_LEFTALIGN,pt.x,pt.y,0,g_main,nullptr);
@@ -821,6 +830,139 @@ static void copySelectedPath() {
     CloseClipboard();
     if(!copied) { GlobalFree(memory); statusText(L"Could not copy selected paths"); return; }
     statusText(std::to_wstring(paths.size())+L" path(s) copied to clipboard");
+}
+struct PromptState { std::wstring title, label, value; bool accepted=false; HWND edit=nullptr; };
+static constexpr int PROMPT_OK=1, PROMPT_CANCEL=2;
+static LRESULT CALLBACK promptProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_NCCREATE) {
+        auto* create=reinterpret_cast<CREATESTRUCTW*>(b);
+        SetWindowLongPtrW(w,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        return TRUE;
+    }
+    auto* state=reinterpret_cast<PromptState*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+    switch(m) {
+        case WM_CREATE:
+            if(state) {
+                CreateWindowW(L"STATIC",state->label.c_str(),WS_CHILD|WS_VISIBLE,16,14,390,22,w,nullptr,g_instance,nullptr);
+                state->edit=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",state->value.c_str(),
+                    WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,16,42,390,28,w,controlId(10),g_instance,nullptr);
+                CreateWindowW(L"BUTTON",L"OK",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,
+                    244,86,76,28,w,controlId(PROMPT_OK),g_instance,nullptr);
+                CreateWindowW(L"BUTTON",L"Cancel",WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_PUSHBUTTON,
+                    330,86,76,28,w,controlId(PROMPT_CANCEL),g_instance,nullptr);
+                SetFocus(state->edit);
+            }
+            return 0;
+        case WM_COMMAND:
+            if(LOWORD(a)==PROMPT_OK && state) {
+                int n=GetWindowTextLengthW(state->edit);
+                state->value.assign((size_t)n+1,L'\0');
+                GetWindowTextW(state->edit,state->value.data(),n+1);
+                state->value.resize(n);
+                state->accepted=true;
+                DestroyWindow(w);
+                return 0;
+            }
+            if(LOWORD(a)==PROMPT_CANCEL) { DestroyWindow(w); return 0; }
+            break;
+        case WM_CLOSE: DestroyWindow(w); return 0;
+        case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
+            HDC dc=(HDC)a;
+            SetTextColor(dc,RGB(238,238,238)); SetBkColor(dc,RGB(30,30,30));
+            static HBRUSH brush=CreateSolidBrush(RGB(30,30,30));
+            return (LRESULT)brush;
+        }
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+static bool promptText(const std::wstring& title,const std::wstring& label,
+                       const std::wstring& initial,std::wstring& value) {
+    if(!g_promptClassReady) {
+        WNDCLASSW wc{}; wc.hInstance=g_instance; wc.lpfnWndProc=promptProc;
+        wc.lpszClassName=L"WinHustPromptDialog"; wc.hCursor=LoadCursor(nullptr,IDC_ARROW);
+        wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);
+        if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
+        g_promptClassReady=true;
+    }
+    PromptState state; state.title=title; state.label=label; state.value=initial;
+    RECT owner{}; GetWindowRect(g_main,&owner);
+    const int x=owner.left+max(0,((owner.right-owner.left)-440)/2);
+    const int y=owner.top+max(0,((owner.bottom-owner.top)-150)/2);
+    EnableWindow(g_main,FALSE);
+    HWND dialog=CreateWindowExW(WS_EX_DLGMODALFRAME|WS_EX_CONTROLPARENT,
+        L"WinHustPromptDialog",title.c_str(),WS_POPUP|WS_CAPTION|WS_SYSMENU,
+        x,y,440,150,g_main,nullptr,g_instance,&state);
+    if(!dialog) { EnableWindow(g_main,TRUE); SetActiveWindow(g_main); return false; }
+    ShowWindow(dialog,SW_SHOW);
+    SetForegroundWindow(dialog);
+    SetFocus(state.edit);
+    MSG msg{};
+    while(IsWindow(dialog)) {
+        BOOL got=GetMessageW(&msg,nullptr,0,0);
+        if(got<=0) break;
+        if(!IsDialogMessageW(dialog,&msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    EnableWindow(g_main,TRUE);
+    SetActiveWindow(g_main);
+    if(g_list) SetFocus(g_list);
+    if(state.accepted) value=state.value;
+    return state.accepted;
+}
+static bool validLeafName(const std::wstring& name) {
+    if(name.empty() || name==L"." || name==L".." || name.back()==L' ' || name.back()==L'.') return false;
+    if(name.find_first_of(L"<>:\"/\\\\|?*")!=std::wstring::npos) return false;
+    const size_t dot=name.find(L'.');
+    const std::wstring stem=lower(name.substr(0,dot));
+    if(stem==L"con"||stem==L"prn"||stem==L"aux"||stem==L"nul") return false;
+    if(stem.size()==4 && (stem.substr(0,3)==L"com"||stem.substr(0,3)==L"lpt") &&
+       stem[3]>=L'1' && stem[3]<=L'9') return false;
+    fs::path leaf(name);
+    return !leaf.has_root_path() && leaf.filename()==leaf;
+}
+static bool createFolderNamed(const fs::path& parent,const std::wstring& name,fs::path& created,std::wstring& error) {
+    if(!validLeafName(name)) { error=L"That folder name is not valid on Windows."; return false; }
+    created=parent/name;
+    std::error_code ec;
+    if(fs::exists(created,ec)) { error=L"A file or folder with that name already exists."; return false; }
+    if(!fs::create_directory(created,ec) || ec) {
+        error=L"Could not create the folder: "+ec.message().c_str();
+        return false;
+    }
+    return true;
+}
+static bool renamePath(const fs::path& source,const std::wstring& name,fs::path& destination,std::wstring& error) {
+    if(!validLeafName(name)) { error=L"That name is not valid on Windows."; return false; }
+    destination=source.parent_path()/name;
+    if(destination==source) return true;
+    std::error_code ec;
+    if(fs::exists(destination,ec)) { error=L"A file or folder with that name already exists."; return false; }
+    fs::rename(source,destination,ec);
+    if(ec) { error=L"Could not rename the item: "+ec.message().c_str(); return false; }
+    return true;
+}
+static void createNewFolder() {
+    std::wstring name;
+    if(!promptText(L"New folder",L"Enter a name for the new folder:",L"New folder",name)) return;
+    fs::path created; std::wstring error;
+    if(!createFolderNamed(g_current,name,created,error)) {
+        MessageBoxW(g_main,error.c_str(),L"WinHust",MB_OK|MB_ICONERROR);
+        return;
+    }
+    statusText(L"Created folder "+created.filename().wstring());
+    refresh(g_current);
+}
+static void renameSelected() {
+    const auto paths=selectedPaths();
+    if(paths.size()!=1) { statusText(L"Select exactly one item to rename"); return; }
+    std::wstring name;
+    if(!promptText(L"Rename",L"Enter the new name:",paths.front().filename().wstring(),name)) return;
+    fs::path destination; std::wstring error;
+    if(!renamePath(paths.front(),name,destination,error)) {
+        MessageBoxW(g_main,error.c_str(),L"WinHust",MB_OK|MB_ICONERROR);
+        return;
+    }
+    statusText(L"Renamed to "+destination.filename().wstring());
+    refresh(g_current);
 }
 static void layout(HWND w,int width,int height) {
     MoveWindow(g_tabsControl,10,50,max(160,width-150),28,TRUE);
@@ -887,6 +1029,9 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         HMENU bar=CreateMenu(); HMENU file=CreatePopupMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu(); HMENU navigation=CreatePopupMenu();
         AppendMenuW(file,MF_STRING,CMD_NEW_TAB,L"New tab\tCtrl+T");
         AppendMenuW(file,MF_STRING,CMD_CLOSE_TAB,L"Close tab\tCtrl+W");
+        AppendMenuW(file,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(file,MF_STRING,CMD_NEW_FOLDER,L"New folder\tCtrl+Shift+N");
+        AppendMenuW(file,MF_STRING,CMD_RENAME,L"Rename\tF2");
         AppendMenuW(bar,MF_POPUP,(UINT_PTR)file,L"File");
         AppendMenuW(navigation,MF_STRING,CMD_BACK,L"Back");
         AppendMenuW(navigation,MF_STRING,CMD_FORWARD,L"Forward");
@@ -1047,6 +1192,8 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==CMD_FORWARD) navigateForward();
         else if(id==CMD_NEW_TAB||id==ID_NEW_TAB) createTab();
         else if(id==CMD_CLOSE_TAB||id==ID_CLOSE_TAB) closeTab();
+        else if(id==CMD_NEW_FOLDER||id==ID_NEW_FOLDER) createNewFolder();
+        else if(id==CMD_RENAME||id==ID_RENAME) renameSelected();
         else if(id>=ID_BREADCRUMB_BASE && (size_t)(id-ID_BREADCRUMB_BASE)<g_breadcrumbPaths.size()) navigateTo(g_breadcrumbPaths[(size_t)(id-ID_BREADCRUMB_BASE)]);
         else if(id==CMD_NAV_UP) { auto p=g_current.parent_path(); if(!p.empty()) navigateTo(p); }
         else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
@@ -1134,6 +1281,33 @@ static int runTabsSelfTest() {
     DestroyWindow(window);
     return 0;
 }
+static int runFileOpsSelfTest() {
+    wchar_t temp[MAX_PATH]{},tempFile[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,temp) || !GetTempFileNameW(temp,L"WH",0,tempFile)) return 1;
+    DeleteFileW(tempFile);
+    if(!CreateDirectoryW(tempFile,nullptr)) return 2;
+    fs::path folder=tempFile;
+    if(!validLeafName(L"New folder") || validLeafName(L"..") ||
+       validLeafName(L"bad/name") || validLeafName(L"CON.txt")) {
+        fs::remove_all(folder); return 3;
+    }
+    fs::path created; std::wstring error;
+    if(!createFolderNamed(folder,L"Created",created,error) || !fs::is_directory(created)) {
+        fs::remove_all(folder); return 4;
+    }
+    fs::path original=folder/L"old.txt";
+    HANDLE handle=CreateFileW(original.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(handle==INVALID_HANDLE_VALUE) { fs::remove_all(folder); return 5; }
+    CloseHandle(handle);
+    fs::path renamed;
+    if(!renamePath(original,L"renamed.txt",renamed,error) || !fs::exists(renamed) || fs::exists(original)) {
+        fs::remove_all(folder); return 6;
+    }
+    fs::path duplicate;
+    if(createFolderNamed(folder,L"Created",duplicate,error)) { fs::remove_all(folder); return 7; }
+    fs::remove_all(folder);
+    return 0;
+}
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
     g_instance=h;
     HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -1154,6 +1328,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE,LPWSTR,int show) {
         return result;
     }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--listview-test")==0) { int result=runListViewSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
+    if(argv && argc>=2 && _wcsicmp(argv[1],L"--fileops-test")==0) { int result=runFileOpsSelfTest(); LocalFree(argv); if(g_comReady) CoUninitialize(); return result; }
     if(argv && argc>=2 && _wcsicmp(argv[1],L"--mf-test")==0) {
         int result=runMfSelfTest();
         LocalFree(argv);

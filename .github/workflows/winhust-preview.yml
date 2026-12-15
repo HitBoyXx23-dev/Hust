@@ -51,6 +51,8 @@ jobs:
           if ($listView.ExitCode -ne 0) { throw "Virtual ListView self-test failed: exit $($listView.ExitCode)" }
           $tabs = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--tabs-test' -Wait -PassThru
           if ($tabs.ExitCode -ne 0) { throw "Tab state self-test failed: exit $($tabs.ExitCode)" }
+          $fileOps = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--fileops-test' -Wait -PassThru
+          if ($fileOps.ExitCode -ne 0) { throw "File operation self-test failed: exit $($fileOps.ExitCode)" }
           $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru
           if ($mf.ExitCode -ne 0) { throw "Media Foundation player initialization self-test failed: exit $($mf.ExitCode)" }
           Remove-Item $bmpPath -ErrorAction SilentlyContinue
