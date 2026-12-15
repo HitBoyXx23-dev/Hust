@@ -63,6 +63,8 @@ Assert-Contains $explorer 'entries = load_entries(canonical, state.filter_text, 
 Assert-Contains $explorer 'entries = load_entries(target, state.filter_text, state.sort_mode, state.ascending)?' 'history navigation preserves the old location on scan errors'
 Assert-Contains $explorer 'state.forward_history = list<string>()' 'new navigation clears forward history'
 Assert-Contains $explorer 'native.winhust.fs.filter_entries(' 'refresh preserves the active filename filter'
+Assert-Contains $explorer 'fn refresh(state: mut ref ExplorerState)' 'Explorer refresh exists'
+Assert-Contains $explorer 'native.winhust.window.invalidate_active()' 'Explorer state changes request a redraw'
 Assert-NotContains $explorer 'return native.winhust.shell.open_folder(entry.path)' 'folder activation must not launch a separate Explorer window'
 
 Assert-Contains $preview 'TIMER_PLAYBACK=78, TIMER_SEARCH_DEBOUNCE=79' 'playback and search timers have distinct IDs'

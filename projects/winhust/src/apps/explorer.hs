@@ -109,6 +109,7 @@ fn refresh(state: mut ref ExplorerState) -> result<void, string>
     entries = load_entries(state.location, state.filter_text, state.sort_mode, state.ascending)?
     state.entries = entries
     clear_selection(state)
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -127,6 +128,7 @@ fn navigate(state: mut ref ExplorerState, path: string) -> result<void, string>
     state.location = canonical
     state.entries = entries
     clear_selection(state)
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -143,6 +145,7 @@ fn go_back(state: mut ref ExplorerState) -> result<void, string>
     state.location = target
     state.entries = entries
     clear_selection(state)
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -159,6 +162,7 @@ fn go_forward(state: mut ref ExplorerState) -> result<void, string>
     state.location = target
     state.entries = entries
     clear_selection(state)
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -175,6 +179,7 @@ fn set_filter(state: mut ref ExplorerState, query: string) -> result<void, strin
     state.filter_text = query
     state.entries = entries
     clear_selection(state)
+    native.winhust.window.invalidate_active()
     return ok()
 end
 
@@ -182,6 +187,7 @@ fn set_sort(state: mut ref ExplorerState, mode: SortMode, ascending: bool)
     state.sort_mode = mode
     state.ascending = ascending
     native.winhust.fs.sort_entries(state.entries, mode, ascending)
+    native.winhust.window.invalidate_active()
 end
 
 fn set_layout(state: mut ref ExplorerState, layout: ExplorerLayout)
