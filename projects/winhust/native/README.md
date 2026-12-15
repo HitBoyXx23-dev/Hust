@@ -8,8 +8,8 @@ This Windows preview is a native Win32 application prototype. It is **not yet co
 - Filter the current directory to Photos or Videos.
 - Search visible filenames.
 - Show file sizes in the list.
-- Preview supported images using Windows Imaging Component (WIC).
-- Play supported videos in the preview pane using Media Foundation (MFPlay), where Windows has a compatible codec.
+- Preview supported images using Windows Imaging Component (WIC), fit/actual-size zoom, mouse-wheel zoom, drag-to-pan, and clockwise rotation.
+- Play supported videos in the preview pane using Media Foundation (MFPlay), where Windows has a compatible codec; use Playback menu or Space/Escape for play/pause/stop.
 - Open unsupported files using the Windows default application.
 - Move selected files/folders to the Recycle Bin after confirmation.
 - Copy the selected full path to the clipboard.

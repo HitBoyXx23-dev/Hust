@@ -27,6 +27,7 @@ namespace fs = std::filesystem;
 static constexpr int ID_FILES=100, ID_PHOTOS=101, ID_VIDEOS=102, ID_UP=103;
 static constexpr int ID_GO=104, ID_OPEN=105, ID_DELETE=106, ID_COPY=107;
 static constexpr int ID_ADDRESS=200, ID_SEARCH=202, ID_LIST=201;
+static constexpr int CMD_ZOOM_IN=300, CMD_ZOOM_OUT=301, CMD_FIT=302, CMD_ACTUAL=303, CMD_ROTATE=304, CMD_PLAY_PAUSE=310, CMD_STOP=311;
 static constexpr UINT WM_PLAYER_READY=WM_APP+7;
 
 HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr;
@@ -39,7 +40,10 @@ std::vector<BYTE> g_pixels;
 UINT g_imageWidth=0, g_imageHeight=0;
 std::wstring g_previewText=L"Select a photo or video to preview";
 IMFPMediaPlayer* g_player=nullptr;
-bool g_comReady=false, g_mfReady=false;
+bool g_comReady=false, g_mfReady=false, g_videoPlaying=false;
+double g_zoom=1.0, g_panX=0.0, g_panY=0.0;
+bool g_dragging=false;
+POINT g_dragPoint{};
 
 static std::wstring lower(std::wstring s) {
     std::transform(s.begin(),s.end(),s.begin(),[](wchar_t c){return (wchar_t)towlower(c);});
@@ -59,10 +63,12 @@ static bool videoExt(const std::wstring& e) {
 static void statusText(const std::wstring& s) { if(g_status) SetWindowTextW(g_status,s.c_str()); }
 static void stopPlayer() {
     if(g_player) { g_player->Stop(); g_player->ClearMediaItem(); }
+    g_videoPlaying=false;
 }
 static void clearPreview(const std::wstring& text) {
     stopPlayer();
     g_pixels.clear(); g_imageWidth=0; g_imageHeight=0; g_previewText=text;
+    g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
 }
 static bool loadWicImage(const fs::path& path) {
@@ -98,6 +104,7 @@ static bool loadWicImage(const fs::path& path) {
         return false;
     }
     g_pixels=std::move(decoded); g_imageWidth=width; g_imageHeight=height;
+    g_zoom=1.0; g_panX=0.0; g_panY=0.0;
     g_previewText=path.filename().wstring();
     if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
     statusText(path.filename().wstring()+L" | "+std::to_wstring(width)+L" x "+std::to_wstring(height));
@@ -175,7 +182,7 @@ public:
             auto* created=reinterpret_cast<MFP_MEDIAITEM_CREATED_EVENT*>(event);
             if(created->pMediaItem) g_player->SetMediaItem(created->pMediaItem);
         } else if(event->eEventType==MFP_EVENT_TYPE_MEDIAITEM_SET) {
-            g_player->Play();
+            if(SUCCEEDED(g_player->Play())) g_videoPlaying=true;
         }
     }
 };
@@ -202,6 +209,72 @@ static int runMfSelfTest() {
     MFShutdown();
     return SUCCEEDED(hr) ? 0 : 4;
 }
+static double fitScale() {
+    if(!g_preview || !g_imageWidth || !g_imageHeight) return 1.0;
+    RECT rc{}; GetClientRect(g_preview,&rc);
+    const int cw=max(1,rc.right-rc.left), ch=max(1,rc.bottom-rc.top);
+    return min((double)cw/g_imageWidth,(double)ch/g_imageHeight);
+}
+static void zoomAt(double factor,int cx,int cy) {
+    if(g_pixels.empty() || !g_imageWidth || !g_imageHeight || !g_preview) return;
+    RECT rc{}; GetClientRect(g_preview,&rc);
+    const double cw=max(1L,rc.right-rc.left), ch=max(1L,rc.bottom-rc.top);
+    const double base=fitScale(), oldZoom=g_zoom, newZoom=max(0.1,min(12.0,oldZoom*factor));
+    const double oldScale=base*oldZoom, newScale=base*newZoom;
+    const double oldLeft=(cw-g_imageWidth*oldScale)/2.0+g_panX;
+    const double oldTop=(ch-g_imageHeight*oldScale)/2.0+g_panY;
+    const double imageX=(cx-oldLeft)/oldScale, imageY=(cy-oldTop)/oldScale;
+    g_panX=cx-(cw-g_imageWidth*newScale)/2.0-imageX*newScale;
+    g_panY=cy-(ch-g_imageHeight*newScale)/2.0-imageY*newScale;
+    g_zoom=newZoom;
+    InvalidateRect(g_preview,nullptr,TRUE);
+}
+static void zoomBy(double factor) {
+    if(!g_preview) return;
+    RECT rc{}; GetClientRect(g_preview,&rc);
+    zoomAt(factor,(rc.right-rc.left)/2,(rc.bottom-rc.top)/2);
+    statusText(L"Photo zoom: "+std::to_wstring((int)(g_zoom*100))+L"% of fit");
+}
+static void fitImage() {
+    g_zoom=1.0; g_panX=0.0; g_panY=0.0;
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
+    statusText(L"Fit image to window");
+}
+static void actualImageSize() {
+    if(!g_imageWidth || !g_imageHeight) return;
+    double base=fitScale();
+    g_zoom=max(0.1,min(12.0,1.0/base));
+    g_panX=0.0; g_panY=0.0;
+    if(g_preview) InvalidateRect(g_preview,nullptr,TRUE);
+    statusText(L"Image displayed at 100% scale");
+}
+static void rotateImageClockwise() {
+    if(g_pixels.empty() || !g_imageWidth || !g_imageHeight) return;
+    const UINT oldW=g_imageWidth, oldH=g_imageHeight;
+    std::vector<BYTE> rotated((size_t)oldW*(size_t)oldH*4);
+    for(UINT y=0;y<oldH;y++) for(UINT x=0;x<oldW;x++) {
+        const size_t from=((size_t)y*oldW+x)*4;
+        const UINT nx=oldH-1-y, ny=x;
+        const size_t to=((size_t)ny*oldH+nx)*4;
+        rotated[to]=g_pixels[from]; rotated[to+1]=g_pixels[from+1];
+        rotated[to+2]=g_pixels[from+2]; rotated[to+3]=g_pixels[from+3];
+    }
+    g_pixels=std::move(rotated);
+    g_imageWidth=oldH; g_imageHeight=oldW;
+    g_zoom=1.0; g_panX=0.0; g_panY=0.0;
+    InvalidateRect(g_preview,nullptr,TRUE);
+    statusText(L"Rotated photo 90 degrees clockwise");
+}
+static void toggleVideoPlayback() {
+    if(!g_player) { statusText(L"Open a video first"); return; }
+    HRESULT hr=g_videoPlaying?g_player->Pause():g_player->Play();
+    if(SUCCEEDED(hr)) g_videoPlaying=!g_videoPlaying;
+    else statusText(L"Playback command failed");
+}
+static void stopVideoPlayback() {
+    if(!g_player) return;
+    if(SUCCEEDED(g_player->Stop())) g_videoPlaying=false;
+}
 static bool playVideo(const fs::path& path) {
     clearPreview(L"Opening video...");
     if(!g_mfReady) { statusText(L"Media Foundation could not initialize on this PC."); return false; }
@@ -214,6 +287,7 @@ static bool playVideo(const fs::path& path) {
     } else {
         g_player->Stop();
         g_player->ClearMediaItem();
+        g_videoPlaying=false;
     }
     HRESULT hr=g_player->CreateMediaItemFromURL(path.c_str(),TRUE,0,nullptr);
     if(FAILED(hr)) {
@@ -272,6 +346,20 @@ static void layout(HWND w,int width,int height) {
     MoveWindow(g_status,10,height-28,max(100,width-20),22,TRUE);
 }
 static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
+    if(m==WM_MOUSEWHEEL && !g_pixels.empty()) {
+        POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)}; ScreenToClient(w,&pt);
+        double factor=GET_WHEEL_DELTA_WPARAM(a)>0?1.2:1.0/1.2;
+        zoomAt(factor,pt.x,pt.y); return 0;
+    }
+    if(m==WM_LBUTTONDOWN && !g_pixels.empty() && g_zoom>1.0) {
+        g_dragging=true; g_dragPoint={GET_X_LPARAM(b),GET_Y_LPARAM(b)}; SetCapture(w); return 0;
+    }
+    if(m==WM_MOUSEMOVE && g_dragging) {
+        POINT pt{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+        g_panX+=pt.x-g_dragPoint.x; g_panY+=pt.y-g_dragPoint.y; g_dragPoint=pt;
+        InvalidateRect(w,nullptr,TRUE); return 0;
+    }
+    if(m==WM_LBUTTONUP && g_dragging) { g_dragging=false; ReleaseCapture(); return 0; }
     if(m==WM_PAINT) {
         PAINTSTRUCT ps; HDC dc=BeginPaint(w,&ps);
         RECT rc; GetClientRect(w,&rc);
@@ -279,8 +367,9 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(!g_pixels.empty()&&g_imageWidth&&g_imageHeight) {
             const int cw=rc.right-rc.left,ch=rc.bottom-rc.top;
             double scale=min((double)cw/g_imageWidth,(double)ch/g_imageHeight);
+            scale*=g_zoom;
             int dw=(int)(g_imageWidth*scale),dh=(int)(g_imageHeight*scale);
-            int x=(cw-dw)/2,y=(ch-dh)/2;
+            int x=(cw-dw)/2+(int)g_panX,y=(ch-dh)/2+(int)g_panY;
             BITMAPINFO info{}; info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
             info.bmiHeader.biWidth=(LONG)g_imageWidth; info.bmiHeader.biHeight=-(LONG)g_imageHeight;
             info.bmiHeader.biPlanes=1; info.bmiHeader.biBitCount=32; info.bmiHeader.biCompression=BI_RGB;
@@ -298,6 +387,17 @@ static LRESULT CALLBACK previewProc(HWND w,UINT m,WPARAM a,LPARAM b) {
 static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     switch(m) {
     case WM_CREATE: {
+        HMENU bar=CreateMenu(); HMENU view=CreatePopupMenu(); HMENU playback=CreatePopupMenu();
+        AppendMenuW(view,MF_STRING,CMD_ZOOM_IN,L"Zoom in\t+");
+        AppendMenuW(view,MF_STRING,CMD_ZOOM_OUT,L"Zoom out\t-");
+        AppendMenuW(view,MF_STRING,CMD_FIT,L"Fit to window\t0");
+        AppendMenuW(view,MF_STRING,CMD_ACTUAL,L"Actual size\t1");
+        AppendMenuW(view,MF_STRING,CMD_ROTATE,L"Rotate clockwise\tR");
+        AppendMenuW(playback,MF_STRING,CMD_PLAY_PAUSE,L"Play / Pause\tSpace");
+        AppendMenuW(playback,MF_STRING,CMD_STOP,L"Stop\tEsc");
+        AppendMenuW(bar,MF_POPUP,(UINT_PTR)view,L"View");
+        AppendMenuW(bar,MF_POPUP,(UINT_PTR)playback,L"Playback");
+        SetMenu(w,bar);
         const wchar_t* names[]={L"Files",L"Photos",L"Videos",L"Up",L"Open",L"Recycle",L"Copy path"};
         const int ids[]={ID_FILES,ID_PHOTOS,ID_VIDEOS,ID_UP,ID_OPEN,ID_DELETE,ID_COPY};
         for(int i=0;i<7;i++) CreateWindowW(L"BUTTON",names[i],WS_CHILD|WS_VISIBLE|BS_PUSHBUTTON,10+i*88,10,82,28,w,(HMENU)(INT_PTR)ids[i],g_instance,nullptr);
@@ -314,7 +414,14 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     case WM_SIZE: layout(w,LOWORD(b),HIWORD(b)); return 0;
     case WM_COMMAND: {
         int id=LOWORD(a), code=HIWORD(a);
-        if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
+        if(id==CMD_ZOOM_IN) zoomBy(1.25);
+        else if(id==CMD_ZOOM_OUT) zoomBy(0.8);
+        else if(id==CMD_FIT) fitImage();
+        else if(id==CMD_ACTUAL) actualImageSize();
+        else if(id==CMD_ROTATE) rotateImageClockwise();
+        else if(id==CMD_PLAY_PAUSE) toggleVideoPlayback();
+        else if(id==CMD_STOP) stopVideoPlayback();
+        else if(id==ID_FILES||id==ID_PHOTOS||id==ID_VIDEOS) { g_mode=id-ID_FILES; refresh(g_current); }
         else if(id==ID_UP) { auto p=g_current.parent_path(); if(!p.empty()) refresh(p); }
         else if(id==ID_GO) { int n=GetWindowTextLengthW(g_address); std::wstring p((size_t)n+1,L'\0'); GetWindowTextW(g_address,p.data(),n+1); p.resize(n); refresh(p); }
         else if(id==ID_OPEN) openSelected();
@@ -325,6 +432,15 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         else if(id==ID_LIST&&code==LBN_DBLCLK) openSelected();
         return 0;
     }
+    case WM_KEYDOWN:
+        if(a==VK_SPACE) { toggleVideoPlayback(); return 0; }
+        if(a==VK_ESCAPE) { stopVideoPlayback(); return 0; }
+        if(a=='R') { rotateImageClockwise(); return 0; }
+        if(a=='+' || a==VK_ADD) { zoomBy(1.25); return 0; }
+        if(a=='-' || a==VK_SUBTRACT) { zoomBy(0.8); return 0; }
+        if(a=='0') { fitImage(); return 0; }
+        if(a=='1') { actualImageSize(); return 0; }
+        break;
     case WM_CTLCOLORLISTBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORSTATIC: {
         HDC dc=(HDC)a; SetTextColor(dc,RGB(238,238,238)); SetBkColor(dc,RGB(24,24,24));
         static HBRUSH brush=CreateSolidBrush(RGB(24,24,24)); return (LRESULT)brush;
