@@ -5,12 +5,18 @@ enum SortMode
     Type
     Size
     Modified
+    DateAdded
 end
 
 enum ExplorerLayout
     Details
     Tiles
     Thumbnails
+end
+
+enum MediaKind
+    Photo
+    Video
 end
 
 struct FileEntry
@@ -32,6 +38,29 @@ struct ExplorerState
     sort_mode: SortMode
     ascending: bool
     layout: ExplorerLayout
+end
+
+struct MediaItem
+    path: string
+    name: string
+    size: u64
+    modified_ticks: u64
+    kind: MediaKind
+    width: u32
+    height: u32
+    duration_ms: u64
+    is_favorite: bool
+end
+
+struct MediaLibraryState
+    roots: list<string>
+    items: list<MediaItem>
+    query: string
+    selected_path: string
+    kind: MediaKind
+    generation: u64
+    is_scanning: bool
+    error_text: string
 end
 
 struct PhotoState

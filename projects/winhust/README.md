@@ -7,8 +7,8 @@ WinHust uses [WinRust](https://github.com/Lemxy/WinRust) as its feature and beha
 ## Applications
 
 - **WinHust Explorer:** tabs, breadcrumbs, navigation, details and thumbnail views, file operations, context menus, drives, Recycle Bin, and archive integration.
-- **Hust Photos:** folder gallery, WIC decoding, EXIF orientation, zoom, pan, rotate, slideshow, metadata, and safe Recycle Bin deletion.
-- **Hust Videos:** local video library, Media Foundation playback, hardware decoding when available, seek, volume, playback speed, subtitles, and resume position.
+- **Hust Photos:** photo library, folder gallery, WIC decoding, EXIF orientation, zoom, pan, rotate, slideshow, metadata, and safe Recycle Bin deletion.
+- **Hust Videos:** video library, Media Foundation playback, hardware decoding when available, seek, volume, playback speed, subtitles, and resume position.
 - **Hust Search:** fast filename and content search, with NTFS MFT/USN indexing as an optional backend and a normal filesystem fallback.
 - **Hust Manager:** process, startup, CPU, memory, GPU, disk, and network views.
 - **WinHust Bar:** optional taskbar, Start menu, quick settings, notifications, and window controls.
@@ -33,10 +33,12 @@ WinHust uses those figures as comparison points. A 2x speed improvement is a str
 ## Repository layout
 
 - `src/main.hs`: application entry point.
-- `src/core/model.hs`: shared application and file models.
-- `src/apps/`: Explorer, Photos, and Videos application logic.
+- `src/core/model.hs`: shared application, file, and media models.
+- `src/core/thumbnail_cache.hs`: bounded thumbnail cache with visible-item pinning.
+- `src/apps/`: Explorer, media library, Photos, and Videos application logic.
 - `docs/NATIVE_CONTRACT.md`: native Windows/media services required by the app.
 - `docs/PORTING_PLAN.md`: feature mapping and port order.
+- `docs/TEST_PLAN.md`: P0 acceptance tests.
 - `CONTINUE.md`: handoff notes for the next development session.
 
 ## Current status
@@ -56,4 +58,4 @@ WinRust is published by Lemxy under **MIT OR Apache-2.0**. Its implementation is
 
 ## First milestone
 
-Ship a portable WinHust desktop app with a functional file browser, photo viewer, and video player. Keep Windows Explorer and the normal taskbar untouched. Add shell integration only after the portable app has a tested recovery path.
+Ship a portable WinHust desktop app with a functional file browser, photo gallery/viewer, and video library/player. Keep Windows Explorer and the normal taskbar untouched. Add shell integration only after the portable app has a tested recovery path.
