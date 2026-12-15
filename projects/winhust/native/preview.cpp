@@ -107,6 +107,8 @@ std::atomic<uint64_t> g_scanGeneration{0};
 std::atomic<uint64_t> g_imageGeneration{0};
 std::atomic<uint64_t> g_thumbnailGeneration{0};
 std::atomic<uint64_t> g_directoryWatchGeneration{0};
+std::atomic<uint64_t> g_directoryChangeEventCount{0};
+std::atomic<uint64_t> g_directoryRefreshCount{0};
 HANDLE g_directoryWatchStop=nullptr;
 std::thread g_directoryWatchThread;
 fs::path g_directoryWatchPath;
@@ -2043,6 +2045,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
     }
     case WM_DIRECTORY_CHANGED:
         if((uint64_t)a!=g_directoryWatchGeneration.load() || g_directoryWatchPath!=g_current) return 0;
+        ++g_directoryChangeEventCount;
         KillTimer(w,TIMER_DIRECTORY_DEBOUNCE);
         SetTimer(w,TIMER_DIRECTORY_DEBOUNCE,250,nullptr);
         return 0;
@@ -2071,6 +2074,7 @@ static LRESULT CALLBACK mainProc(HWND w,UINT m,WPARAM a,LPARAM b) {
         if(a==TIMER_SEARCH_DEBOUNCE) { KillTimer(w,TIMER_SEARCH_DEBOUNCE); refresh(g_current); return 0; }
         if(a==TIMER_DIRECTORY_DEBOUNCE) {
             KillTimer(w,TIMER_DIRECTORY_DEBOUNCE);
+            ++g_directoryRefreshCount;
             if(g_directoryWatchPath==g_current) refresh(g_current);
             return 0;
         }
@@ -2510,6 +2514,8 @@ static int runDirectoryWatchSelfTest() {
     if(g_directoryWatchPath.empty() || g_directoryWatchPath!=g_current) {
         DestroyWindow(window); fs::remove_all(folder); return 7;
     }
+    const uint64_t eventsBefore=g_directoryChangeEventCount.load();
+    const uint64_t refreshesBefore=g_directoryRefreshCount.load();
     HANDLE file=CreateFileW(created.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE) { DestroyWindow(window); fs::remove_all(folder); return 5; }
     CloseHandle(file);
@@ -2526,8 +2532,12 @@ static int runDirectoryWatchSelfTest() {
         }
         Sleep(20);
     }
+    const bool eventReceived=g_directoryChangeEventCount.load()>eventsBefore;
+    const bool refreshed=g_directoryRefreshCount.load()>refreshesBefore;
     DestroyWindow(window);
     fs::remove_all(folder);
+    if(!eventReceived) return 8;
+    if(!refreshed) return 9;
     return discovered?0:6;
 }
 
