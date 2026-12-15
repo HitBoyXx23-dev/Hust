@@ -2504,8 +2504,11 @@ static int runDirectoryWatchSelfTest() {
         initialScan=wcsstr(status,L"items")!=nullptr;
         Sleep(20);
     }
-    if(!initialScan || g_directoryWatchPath!=folder) {
+    if(!initialScan) {
         DestroyWindow(window); fs::remove_all(folder); return 4;
+    }
+    if(!sameNavigationPath(g_directoryWatchPath,folder)) {
+        DestroyWindow(window); fs::remove_all(folder); return 7;
     }
     HANDLE file=CreateFileW(created.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(file==INVALID_HANDLE_VALUE) { DestroyWindow(window); fs::remove_all(folder); return 5; }
