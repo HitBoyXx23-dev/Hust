@@ -8,6 +8,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <knownfolders.h>
+#include <dbt.h>
 #include <wincodec.h>
 #include <mfapi.h>
 #include <mfplay.h>
@@ -64,7 +66,7 @@ static constexpr UINT WM_SCAN_COMPLETE=WM_APP+8;
 static constexpr UINT WM_IMAGE_COMPLETE=WM_APP+9;
 static constexpr UINT WM_THUMBNAIL_COMPLETE=WM_APP+10;
 
-HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr;
+HWND g_main=nullptr, g_list=nullptr, g_address=nullptr, g_search=nullptr, g_status=nullptr, g_preview=nullptr, g_tabsControl=nullptr, g_sidebar=nullptr;
 HWND g_seek=nullptr, g_playPause=nullptr, g_stop=nullptr, g_volume=nullptr, g_speed=nullptr;
 HMENU g_playbackMenu=nullptr, g_viewMenu=nullptr;
 static constexpr float g_videoRates[]={0.5f,0.75f,1.0f,1.25f,1.5f,2.0f};
@@ -84,6 +86,7 @@ struct ScanEntry {
     bool isDirectory=false, hasSize=false, hasModified=false;
 };
 struct ScanResult { uint64_t generation=0; std::vector<ScanEntry> entries; bool truncated=false; bool failed=false; };
+struct NavigationItemData { fs::path path; bool driveRoot=false; };
 struct TabState { fs::path path; std::vector<fs::path> backHistory, forwardHistory; std::vector<fs::path> selectedPaths; fs::path focusedPath; int mode=0, sortColumn=SORT_NAME; std::wstring search; bool thumbnails=false, sortAscending=true, showHidden=false; };
 struct ImageResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; UINT width=0,height=0; std::wstring camera,dateTaken; std::vector<BYTE> pixels; };
 struct ThumbnailResult { uint64_t generation=0; fs::path path; HRESULT hr=E_FAIL; HBITMAP bitmap=nullptr; };
@@ -91,6 +94,8 @@ fs::path g_current;
 std::vector<ScanEntry> g_entries;
 std::vector<fs::path> g_backHistory, g_forwardHistory;
 std::vector<TabState> g_tabs;
+std::vector<std::unique_ptr<NavigationItemData>> g_navigationItems;
+bool g_syncingNavigation=false;
 std::vector<HWND> g_breadcrumbButtons;
 std::vector<fs::path> g_breadcrumbPaths;
 std::vector<std::wstring> g_breadcrumbLabels;
@@ -244,6 +249,115 @@ static void updateBreadcrumbs() {
     RECT rc{}; GetClientRect(g_main,&rc);
     layoutBreadcrumbs(rc.right-rc.left);
 }
+static bool sameNavigationPath(const fs::path& left,const fs::path& right) {
+    if(left.empty() || right.empty()) return false;
+    const std::wstring a=left.lexically_normal().wstring();
+    const std::wstring b=right.lexically_normal().wstring();
+    return CompareStringOrdinal(a.c_str(),-1,b.c_str(),-1,TRUE)==CSTR_EQUAL;
+}
+static NavigationItemData* navigationData(HTREEITEM item) {
+    if(!g_sidebar || !item) return nullptr;
+    TVITEMW value{}; value.mask=TVIF_PARAM; value.hItem=item;
+    if(!TreeView_GetItem(g_sidebar,&value)) return nullptr;
+    return reinterpret_cast<NavigationItemData*>(value.lParam);
+}
+static HTREEITEM insertNavigationItem(HTREEITEM parent,const std::wstring& label,
+                                      const fs::path& path,bool driveRoot=false) {
+    auto data=std::make_unique<NavigationItemData>();
+    data->path=path;
+    data->driveRoot=driveRoot;
+    TVINSERTSTRUCTW insert{};
+    insert.hParent=parent?parent:TVI_ROOT;
+    insert.hInsertAfter=TVI_LAST;
+    insert.item.mask=TVIF_TEXT|TVIF_PARAM;
+    insert.item.pszText=const_cast<wchar_t*>(label.c_str());
+    insert.item.lParam=reinterpret_cast<LPARAM>(data.get());
+    HTREEITEM item=TreeView_InsertItem(g_sidebar,&insert);
+    if(item) g_navigationItems.push_back(std::move(data));
+    return item;
+}
+static fs::path profileFolderPath() {
+    wchar_t value[MAX_PATH]{};
+    return SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_PROFILE,nullptr,0,value))?fs::path(value):fs::path();
+}
+static fs::path knownFolderPath(REFKNOWNFOLDERID id) {
+    PWSTR value=nullptr;
+    if(FAILED(SHGetKnownFolderPath(id,KF_FLAG_DEFAULT,nullptr,&value)) || !value) return {};
+    fs::path result(value);
+    CoTaskMemFree(value);
+    return result;
+}
+static HTREEITEM findNavigationItemForPath(const fs::path& path) {
+    if(!g_sidebar || path.empty()) return nullptr;
+    HTREEITEM driveMatch=nullptr;
+    const fs::path rootPath=path.root_path();
+    for(HTREEITEM root=TreeView_GetRoot(g_sidebar);root;root=TreeView_GetNextSibling(g_sidebar,root)) {
+        NavigationItemData* rootData=navigationData(root);
+        if(rootData && sameNavigationPath(rootData->path,path)) return root;
+        for(HTREEITEM child=TreeView_GetChild(g_sidebar,root);child;child=TreeView_GetNextSibling(g_sidebar,child)) {
+            NavigationItemData* data=navigationData(child);
+            if(!data || data->path.empty()) continue;
+            if(sameNavigationPath(data->path,path)) return child;
+            if(data->driveRoot && sameNavigationPath(data->path,rootPath)) driveMatch=child;
+        }
+    }
+    return driveMatch;
+}
+static void syncNavigationSelection() {
+    if(!g_sidebar) return;
+    HTREEITEM target=findNavigationItemForPath(g_current);
+    g_syncingNavigation=true;
+    TreeView_SelectItem(g_sidebar,target);
+    if(target) TreeView_EnsureVisible(g_sidebar,target);
+    g_syncingNavigation=false;
+}
+static void populateNavigationTree() {
+    if(!g_sidebar) return;
+    TreeView_DeleteAllItems(g_sidebar);
+    g_navigationItems.clear();
+    HTREEITEM quick=insertNavigationItem(nullptr,L"Quick access",{});
+    HTREEITEM thisPc=insertNavigationItem(nullptr,L"This PC",{});
+    if(!quick || !thisPc) return;
+
+    std::vector<fs::path> added;
+    auto addFolder=[&](const wchar_t* label,const fs::path& path) {
+        if(path.empty()) return;
+        std::error_code error;
+        if(!fs::is_directory(path,error) || error) return;
+        for(const auto& existing:added) if(sameNavigationPath(existing,path)) return;
+        if(insertNavigationItem(quick,label,path)) added.push_back(path);
+    };
+    addFolder(L"Home",profileFolderPath());
+    addFolder(L"Desktop",knownFolderPath(FOLDERID_Desktop));
+    addFolder(L"Documents",knownFolderPath(FOLDERID_Documents));
+    addFolder(L"Downloads",knownFolderPath(FOLDERID_Downloads));
+    addFolder(L"Pictures",knownFolderPath(FOLDERID_Pictures));
+    addFolder(L"Music",knownFolderPath(FOLDERID_Music));
+    addFolder(L"Videos",knownFolderPath(FOLDERID_Videos));
+
+    const DWORD drives=GetLogicalDrives();
+    for(int index=0;index<26;index++) {
+        if((drives&(1u<<index))==0) continue;
+        wchar_t root[4]={(wchar_t)(L'A'+index),L':',L'\\',L'\0'};
+        const UINT type=GetDriveTypeW(root);
+        if(type==DRIVE_NO_ROOT_DIR) continue;
+        wchar_t volume[MAX_PATH]{};
+        GetVolumeInformationW(root,volume,MAX_PATH,nullptr,nullptr,nullptr,nullptr,0);
+        const wchar_t* kind=type==DRIVE_REMOVABLE?L"Removable":
+            type==DRIVE_REMOTE?L"Network":type==DRIVE_CDROM?L"CD/DVD":
+            type==DRIVE_RAMDISK?L"RAM Disk":L"Local Disk";
+        std::wstring label;
+        label.push_back((wchar_t)(L'A'+index));
+        label+=L": (";
+        label+=volume[0]?volume:kind;
+        label+=L")";
+        insertNavigationItem(thisPc,label,fs::path(root),true);
+    }
+    TreeView_Expand(g_sidebar,quick,TVE_EXPAND);
+    TreeView_Expand(g_sidebar,thisPc,TVE_EXPAND);
+    syncNavigationSelection();
+}
+
 static HRESULT loadShellThumbnail(const fs::path& path,HBITMAP& bitmap) {
     bitmap=nullptr;
     IShellItemImageFactory* factory=nullptr;
@@ -677,6 +791,7 @@ static void refresh(fs::path p,bool captureSelection=true) {
         }
     }
     g_current=normalized;
+    syncNavigationSelection();
     if(g_activeTab>=0 && (size_t)g_activeTab<g_tabs.size()) {
         TabState& tab=g_tabs[(size_t)g_activeTab];
         tab.path=g_current; tab.mode=g_mode; tab.search=g_searchText; tab.thumbnails=g_thumbnailView;
@@ -1161,6 +1276,12 @@ static void navigateTo(const fs::path& requested) {
     std::error_code ec;
     fs::path target=fs::weakly_canonical(requested,ec);
     if(ec) target=requested;
+    ec.clear();
+    if(!fs::is_directory(target,ec) || ec) {
+        statusText(L"Folder is unavailable or access denied");
+        syncNavigationSelection();
+        return;
+    }
     if(!g_current.empty() && target!=g_current) {
         g_backHistory.push_back(g_current);
         if(g_backHistory.size()>128) g_backHistory.erase(g_backHistory.begin());
@@ -1170,14 +1291,26 @@ static void navigateTo(const fs::path& requested) {
 }
 static void navigateBack() {
     if(g_backHistory.empty()) { statusText(L"No previous folder"); return; }
+    const fs::path target=g_backHistory.back();
+    std::error_code ec;
+    if(!fs::is_directory(target,ec) || ec) {
+        statusText(L"Previous folder is unavailable");
+        return;
+    }
     g_forwardHistory.push_back(g_current);
-    fs::path target=g_backHistory.back(); g_backHistory.pop_back();
+    g_backHistory.pop_back();
     refresh(target);
 }
 static void navigateForward() {
     if(g_forwardHistory.empty()) { statusText(L"No next folder"); return; }
+    const fs::path target=g_forwardHistory.back();
+    std::error_code ec;
+    if(!fs::is_directory(target,ec) || ec) {
+        statusText(L"Next folder is unavailable");
+        return;
+    }
     g_backHistory.push_back(g_current);
-    fs::path target=g_forwardHistory.back(); g_forwardHistory.pop_back();
+    g_forwardHistory.pop_back();
     refresh(target);
 }
 static void saveActiveTab() {
