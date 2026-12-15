@@ -43,10 +43,10 @@ jobs:
             $bitmap.SetPixel(20, 12, [System.Drawing.Color]::Blue)
             $bitmap.Save($bmpPath, [System.Drawing.Imaging.ImageFormat]::Bmp)
           } finally { $bitmap.Dispose() }
-          & ./dist/WinHust.exe --wic-test $bmpPath
-          if ($LASTEXITCODE -ne 0) { throw "WIC image decode self-test failed: $LASTEXITCODE" }
-          & ./dist/WinHust.exe --mf-test
-          if ($LASTEXITCODE -ne 0) { throw "Media Foundation player initialization self-test failed: $LASTEXITCODE" }
+          $wic = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList @('--wic-test', $bmpPath) -Wait -PassThru
+          if ($wic.ExitCode -ne 0) { throw "WIC image decode self-test failed: exit $($wic.ExitCode)" }
+          $mf = Start-Process -FilePath (Resolve-Path ./dist/WinHust.exe) -ArgumentList '--mf-test' -Wait -PassThru
+          if ($mf.ExitCode -ne 0) { throw "Media Foundation player initialization self-test failed: exit $($mf.ExitCode)" }
           Remove-Item $bmpPath -ErrorAction SilentlyContinue
           Copy-Item projects/winhust/CONTINUE.md dist/
       - uses: actions/upload-artifact@v4
