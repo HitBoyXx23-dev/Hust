@@ -10,13 +10,14 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
       - name: Build native preview
         shell: cmd
         run: |
-          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          where cl || exit /b 1
           mkdir dist
           cl /nologo /std:c++17 /EHsc /O2 /MT projects\winhust\native\preview.cpp /Fe:dist\WinHust.exe /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib shell32.lib
       - name: Smoke test
