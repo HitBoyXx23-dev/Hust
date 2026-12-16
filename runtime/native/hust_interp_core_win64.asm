@@ -31,6 +31,7 @@
 .extern write_out
 .extern h_heap
 .extern __imp_HeapAlloc
+.extern __imp_ExitProcess
 
 # ---------------------------------------------------------------- entry
 
@@ -1472,16 +1473,17 @@ hi_eval_mul:
     mov rcx, rdx
     test rcx, rcx
     jz .hem_div_zero
+    cmp rcx, -1
+    jne .hem_slash_safe
+    mov rax, 0x8000000000000000
+    cmp rsi, rax
+    je .hem_div_overflow
+.hem_slash_safe:
     mov rax, rsi
     cqo
     idiv rcx
     mov rdx, rax
     mov rax, TAG_INT
-    xor r8, r8
-    jmp .hem_loop
-.hem_div_zero:
-    mov rax, TAG_INT
-    xor rdx, rdx
     xor r8, r8
     jmp .hem_loop
 .hem_percent:
@@ -1490,12 +1492,39 @@ hi_eval_mul:
     mov rcx, rdx
     test rcx, rcx
     jz .hem_div_zero
+    cmp rcx, -1
+    jne .hem_percent_safe
+    mov rax, 0x8000000000000000
+    cmp rsi, rax
+    je .hem_div_overflow
+.hem_percent_safe:
     mov rax, rsi
     cqo
     idiv rcx
     mov rax, TAG_INT
     xor r8, r8
     jmp .hem_loop
+.hem_div_zero:
+    lea rcx, [rip + text_div_zero]
+    lea rdx, [rip + text_div_zero_end]
+    sub rdx, rcx
+    jmp hi_fatal
+.hem_div_overflow:
+    lea rcx, [rip + text_div_overflow]
+    lea rdx, [rip + text_div_overflow_end]
+    sub rdx, rcx
+    jmp hi_fatal
+
+# Fatal script error: RCX = message, RDX = byte length.
+# This is the CLI bootstrap, not a recoverable error or library interface.
+# Align the stack and reserve Win64 shadow space before calling out.
+hi_fatal:
+    and rsp, -16
+    sub rsp, 32
+    call write_out
+    mov ecx, 1
+    call qword ptr [rip + __imp_ExitProcess]
+    ud2
 
 hi_eval_unary:
     push rbx
@@ -2028,6 +2057,10 @@ text_none: .ascii "none"
 text_true: .ascii "true"
 text_false: .ascii "false"
 text_newline: .ascii "\r\n"
+text_div_zero: .ascii "Hust runtime error: division or remainder by zero\r\n"
+text_div_zero_end:
+text_div_overflow: .ascii "Hust runtime error: signed division overflow\r\n"
+text_div_overflow_end:
 
 .bss
 .align 8
